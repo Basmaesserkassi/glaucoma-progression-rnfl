@@ -1,0 +1,8 @@
+# Never commit patient-level data or derived patient-level files
+*.npz
+*.npy
+metadata.csv
+features_regional.csv
+features_deep_*
+audit_gdp_summary.csv
+__pycache__/
