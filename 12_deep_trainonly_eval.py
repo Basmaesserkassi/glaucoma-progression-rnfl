@@ -1,33 +1,33 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-12_deep_trainonly_eval.py : sondes linéaires des encodeurs avec normalisation train-only
-========================================================================================
-Compare trois façons de normaliser les cartes avant les encodeurs gelés :
+12_deep_trainonly_eval.py: linear probes of the encoders with train-only normalisation
+======================================================================================
+Compares three ways of normalising the maps before the frozen encoders:
 
-  trainonly : constantes (moyenne, ecart-type des pixels) calculees sur l'entrainement
-              seulement (train officiel pour le test ; 4 plis d'entrainement pour chaque pli
-              de la CV). Features produites par 11_extract_deep_trainonly.py.
-              -> ANALYSE PRINCIPALE pour les encodeurs (choix fait en reponse a la revue,
-                 pas a priori).
-  percarte  : standardisation carte par carte (aucune distribution d'autres patients ;
-              supprime l'epaisseur absolue). Sensibilite.
-  global    : constantes calculees sur les 493 cartes, test compris (analyse d'origine).
-              Analyse secondaire ; limite : utilise la distribution du test (sans labels).
+  trainonly : constants (mean, standard deviation of the pixels) computed on the training
+              data only (official train set for the test; the 4 training folds for each fold
+              of the CV). Features produced by 11_extract_deep_trainonly.py.
+              -> MAIN ANALYSIS for the encoders (choice made in response to the review,
+                 not a priori).
+  percarte  : map-by-map standardisation ('per-map'; no distribution from other patients;
+              removes the absolute thickness). Sensitivity analysis.
+  global    : constants computed on the 493 maps, test included (original analysis).
+              Secondary analysis; limitation: uses the test distribution (without labels).
 
-Modeles : LR (C = 1, pre-fixe) et LRcv (C choisi par CV interne, EXPLORATOIRE : IC seulement).
-Mêmes folds (StratifiedKFold 5, shuffle, graine 42) et mêmes tirages bootstrap que
-03_revision.py (memes graines, meme ordre de generation), donc les resultats 'global'
-doivent reproduire ceux de 03.
+Models: LR (C = 1, pre-fixed) and LRcv (C chosen by inner CV, EXPLORATORY: CIs only).
+Same folds (5-fold StratifiedKFold, shuffle, seed 42) and same bootstrap draws as
+03_revision.py (same seeds, same generation order), so the 'global' results
+must reproduce those of 03.
 
-Sorties :
-  results_deep_trainonly.csv           AUC (CV poolee, CV moyenne par pli, test) avec IC
-  results_deep_trainonly_diff.csv      differences appariees vs baseline clinique LR (C=1)
-                                       p bootstrap + Holm (dans chaque variante, LR seulement)
-  results_deep_variant_contrast.csv    trainonly - global et trainonly - percarte (descriptif)
-Usage : python 12_deep_trainonly_eval.py > deep_trainonly_output.txt 2>&1
-Pré-requis : metadata.csv, features_deep_<enc>_global.npy, features_deep_<enc>_percarte.npy,
-             deep_trainonly/ et deep_trainonly_folds.csv (produits par 11_...)
+Outputs:
+  results_deep_trainonly.csv           AUC (pooled CV, CV fold mean, test) with CIs
+  results_deep_trainonly_diff.csv      paired differences vs clinical baseline LR (C=1)
+                                       bootstrap p + Holm (within each variant, LR only)
+  results_deep_variant_contrast.csv    trainonly - global and trainonly - percarte (descriptive)
+Usage: python 12_deep_trainonly_eval.py > deep_trainonly_output.txt 2>&1
+Prerequisites: metadata.csv, features_deep_<enc>_global.npy, features_deep_<enc>_percarte.npy,
+               deep_trainonly/ and deep_trainonly_folds.csv (produced by 11_...)
 """
 import os, warnings
 import numpy as np
@@ -46,7 +46,7 @@ VARIANTS = ['trainonly', 'percarte', 'global']
 D = os.environ.get('DEEP_DIR', 'deep_trainonly')
 
 # ----------------------------------------------------------------------
-# Donnees
+# Data
 # ----------------------------------------------------------------------
 meta = pd.read_csv('metadata.csv')
 y = meta[TARGET].values.astype(int)
@@ -57,7 +57,7 @@ CLIN = meta[['md', 'age', 'tds_mean', 'tds_min']].values
 AGE_MD = meta[['md', 'age']].values
 n_te = int(is_test.sum())
 y_te = y[is_test]
-print(f'Patients {n}, positifs {y.sum()}, train {int((~is_test).sum())}, test {n_te}')
+print(f'Patients {n}, positives {y.sum()}, train {int((~is_test).sum())}, test {n_te}')
 
 folds = list(StratifiedKFold(n_splits=N_SPLITS, shuffle=True, random_state=SEED)
              .split(np.zeros((n, 1)), y))
@@ -66,8 +66,8 @@ for k, (tr, te) in enumerate(folds):
     fold_id[te] = k
 ff = pd.read_csv('deep_trainonly_folds.csv')
 assert list(ff.file) == list(meta.file) and (ff.fold.values == fold_id).all(), \
-    'les plis de 11_extract_deep_trainonly.py ne correspondent pas a ceux de ce script'
-print('CONTROLE : plis identiques a ceux utilises pour les constantes -> OK')
+    'the folds of 11_extract_deep_trainonly.py do not match those of this script'
+print('CHECK: folds identical to those used for the constants -> OK')
 
 
 def make_lr():
@@ -92,7 +92,7 @@ def fast_auc(yt, s):
 
 
 def evaluate(make, getX):
-    """getX(key) -> matrice de conception ; key = numero de pli (CV) ou 'train' (test officiel)."""
+    """getX(key) -> design matrix; key = fold number (CV) or 'train' (official test)."""
     oof = np.zeros(n)
     for k, (tr, te) in enumerate(folds):
         X = getX(k)
@@ -102,7 +102,7 @@ def evaluate(make, getX):
     return oof, c.predict_proba(X[is_test])[:, 1]
 
 
-# memes tirages que 03_revision.py (memes graine et ordre de generation)
+# same draws as 03_revision.py (same seed and generation order)
 rng = np.random.default_rng(SEED)
 IDX_CV = rng.integers(0, n, size=(N_BOOT, n))
 IDX_TE = rng.integers(0, n_te, size=(N_BOOT, n_te))
@@ -140,7 +140,7 @@ def holm(p):
 
 
 # ----------------------------------------------------------------------
-# Predictions : baselines cliniques (LR C=1) + sondes d'encodeurs
+# Predictions: clinical baselines (LR C=1) + encoder probes
 # ----------------------------------------------------------------------
 PRED = {}       # (model, rep) -> (oof, hold)
 FOLDMEAN = {}
@@ -156,8 +156,8 @@ for nm, X in (('md+age', AGE_MD), ('md+age+tds', CLIN)):
     store('LR', nm, *evaluate(make_lr, lambda key, X=X: X))
 base_chk = (fast_auc(y, PRED[('LR', 'md+age')][0]), fast_auc(y_te, PRED[('LR', 'md+age')][1]))
 ok = abs(base_chk[0] - 0.788) < 0.0015 and abs(base_chk[1] - 0.801) < 0.0015
-print(f'CONTROLE ancrage : LR md+age CV = {base_chk[0]:.3f} (0.788), test = {base_chk[1]:.3f} (0.801) '
-      f'-> {"OK" if ok else "ECART : ne pas utiliser les sorties"}')
+print(f'ANCHOR CHECK: LR md+age CV = {base_chk[0]:.3f} (0.788), test = {base_chk[1]:.3f} (0.801) '
+      f'-> {"OK" if ok else "MISMATCH: do not use the outputs"}')
 
 
 def provider(variant, enc):
@@ -172,7 +172,7 @@ def provider(variant, enc):
     return lambda key: X
 
 
-print('\nEntrainement et evaluation des sondes...')
+print('\nTraining and evaluation of the probes...')
 for variant in VARIANTS:
     for enc in ENCODERS:
         get = provider(variant, enc)
@@ -186,7 +186,7 @@ for variant in VARIANTS:
                   f'LRcv CV {fast_auc(y, PRED[("LRcv", rep)][0]):.3f}', flush=True)
 
 # ----------------------------------------------------------------------
-# Controle de reproductibilite vs 03 (variante 'global')
+# Reproducibility check vs 03 ('global' variant)
 # ----------------------------------------------------------------------
 if os.path.exists('results_revision.csv'):
     old = pd.read_csv('results_revision.csv')
@@ -198,11 +198,11 @@ if os.path.exists('results_revision.csv'):
                 found += 1
                 mx = max(mx, abs(float(o.AUC_cv.iloc[0]) -
                                  fast_auc(y, PRED[('LR', f'{enc}_global{suffix}')][0])))
-    print(f'CONTROLE reproduction de 03 (global, LR, CV) : {found} representations, '
-          f'ecart max {mx:.4f} -> {"OK" if mx < 0.002 else "ECART : verifier"}')
+    print(f'CHECK reproduction of 03 (global, LR, CV): {found} representations, '
+          f'max difference {mx:.4f} -> {"OK" if mx < 0.002 else "MISMATCH: check"}')
 
 # ----------------------------------------------------------------------
-# Table des AUC
+# AUC table
 # ----------------------------------------------------------------------
 BOOTCI = {}
 
@@ -229,7 +229,7 @@ auc = pd.DataFrame(arows)
 auc.to_csv('results_deep_trainonly.csv', index=False)
 
 # ----------------------------------------------------------------------
-# Differences appariees vs baseline clinique LR (C=1)
+# Paired differences vs clinical baseline LR (C=1)
 # ----------------------------------------------------------------------
 BOOTP = {}
 
@@ -269,7 +269,7 @@ dd['inferential_status'] = np.where(dd.model == 'LR',
 dd.to_csv('results_deep_trainonly_diff.csv', index=False)
 
 # ----------------------------------------------------------------------
-# Contraste entre variantes (descriptif, LR C=1)
+# Contrast between variants (descriptive, LR C=1)
 # ----------------------------------------------------------------------
 crow = []
 for enc in ENCODERS:
@@ -287,20 +287,20 @@ for enc in ENCODERS:
 pd.DataFrame(crow).to_csv('results_deep_variant_contrast.csv', index=False)
 
 # ----------------------------------------------------------------------
-# Resume
+# Summary
 # ----------------------------------------------------------------------
-print('\nAUC (LR C=1), CV poolee / test, par variante :')
+print('\nAUC (LR C=1), pooled CV / test, by variant:')
 s = auc[auc.model == 'LR'][['encoder', 'variant', 'with_clinical', 'AUC_cv_pooled', 'AUC_cv_foldmean', 'AUC_test']]
 print(s.round(3).to_string(index=False))
-print('\nDifferences vs baseline clinique (LR C=1), variante trainonly, sonde LR C=1 :')
+print('\nDifferences vs clinical baseline (LR C=1), trainonly variant, LR C=1 probe:')
 t = dd[(dd.variant == 'trainonly') & (dd.model == 'LR')][
     ['A', 'protocol', 'diff_AUC', 'lo', 'hi', 'p_boot', 'p_holm', 'significant_holm']]
 print(t.round(4).to_string(index=False))
-print('\nFamille LR C=1 par variante : comparaisons significatives apres Holm')
+print('\nLR C=1 family by variant: comparisons significant after Holm')
 for variant in VARIANTS:
     m = (dd.variant == variant) & (dd.model == 'LR')
     print(f'   {variant:10} {int(dd.loc[m, "significant_holm"].sum())} / {int(m.sum())}')
-print('\nContraste trainonly - autre variante (LR C=1) :')
+print('\nContrast trainonly - other variant (LR C=1):')
 print(pd.DataFrame(crow).round(4).to_string(index=False))
-print('\nTermine : results_deep_trainonly.csv, results_deep_trainonly_diff.csv, '
+print('\nDone: results_deep_trainonly.csv, results_deep_trainonly_diff.csv, '
       'results_deep_variant_contrast.csv')

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-14_precision_at_k.py : l'imagerie aide-t-elle "en haut du classement" ? (precision@k)
-==================================================================================
-Question. Au seuil "prevalence" (13_threshold_metrics.py), le MCC en CV est plus eleve avec
-l'imagerie (+0.088 [0.021, 0.155]) alors que l'AUROC et l'AUPRC ne bougent pas. On regarde la
-precision (PPV) et la sensibilite quand on signale les k patients au score le plus eleve, pour
-plusieurs fractions de patients signales f = 10, 15, ..., 50 % (k = round(f x n)).
-Comparaison primaire : LR rnflt+clinical - md+age+tds ; memes plis, memes tirages bootstrap
-(meme generateur, meme ordre : IDX_CV puis IDX_TE) que 03_revision.py. Predictions fixes,
-non ré-ajustees. IC 95 % percentile, B = 2000, descriptif (pas de p-value, pas de correction).
-Sorties : results_precision_at_k.csv, precision_at_k.png
-Usage   : python 14_precision_at_k.py > precision_at_k_output.txt 2>&1
+14_precision_at_k.py: does imaging help "at the top of the ranking"? (precision@k)
+=================================================================================
+Question. At the "prevalence" threshold (13_threshold_metrics.py), the CV MCC is higher with
+imaging (+0.088 [0.021, 0.155]) whereas the AUROC and the AUPRC do not move. We look at the
+precision (PPV) and the sensitivity when the k patients with the highest score are flagged, for
+several fractions of flagged patients f = 10, 15, ..., 50 % (k = round(f x n)).
+Primary comparison: LR rnflt+clinical - md+age+tds; same folds, same bootstrap draws
+(same generator, same order: IDX_CV then IDX_TE) as 03_revision.py. Fixed predictions,
+not refitted. 95 % percentile CI, B = 2000, descriptive (no p-value, no correction).
+Outputs: results_precision_at_k.csv, precision_at_k.png
+Usage  : python 14_precision_at_k.py > precision_at_k_output.txt 2>&1
 """
 import warnings
 import numpy as np, pandas as pd
@@ -48,7 +48,7 @@ rng = np.random.default_rng(SEED)
 IDX_CV = rng.integers(0, n, size=(N_BOOT, n)); IDX_TE = rng.integers(0, n_te, size=(N_BOOT, n_te))
 P = {k: run(X) for k, X in SETS.items()}
 a_cv = fast_auc(y, P['rnflt+clinical'][0]) - fast_auc(y, P['md+age+tds'][0])
-print(f'CONTROLE primaire AUC CV : {a_cv:+.3f} (attendu +0.001) -> {"OK" if abs(a_cv-0.001) < 6e-4 else "ECART"}')
+print(f'CHECK primary AUC CV: {a_cv:+.3f} (expected +0.001) -> {"OK" if abs(a_cv-0.001) < 6e-4 else "MISMATCH"}')
 FR = [0.10, 0.15, 0.20, 0.25, 0.292, 0.35, 0.40, 0.50]
 rows = []
 for prot, yt, IDX, ix_of in (('cv', y, IDX_CV, 0), ('test', y_te, IDX_TE, 1)):
@@ -57,7 +57,7 @@ for prot, yt, IDX, ix_of in (('cv', y, IDX_CV, 0), ('test', y_te, IDX_TE, 1)):
     for f in FR:
         k = int(round(f * N))
         pa, pb = ppv_at(yt, sA, k), ppv_at(yt, sB, k)
-        # bootstrap apparie : sur chaque re-echantillon, k = round(f x N) ; les k plus hauts scores du re-echantillon
+        # paired bootstrap: in each resample, k = round(f x N); the k highest scores of the resample
         d = np.empty(len(IDX)); d[:] = np.nan
         for i, ix in enumerate(IDX):
             yb = yt[ix]
@@ -70,7 +70,7 @@ for prot, yt, IDX, ix_of in (('cv', y, IDX_CV, 0), ('test', y_te, IDX_TE, 1)):
 res = pd.DataFrame(rows); res.to_csv('results_precision_at_k.csv', index=False)
 pd.set_option('display.width', 200)
 print(res.round(3).to_string(index=False))
-print(f"\nIC excluant 0 : CV {int(((res.protocol=='cv') & ((res.ci_lo>0)|(res.ci_hi<0))).sum())}/{len(FR)}, "
+print(f"\nCIs excluding 0: CV {int(((res.protocol=='cv') & ((res.ci_lo>0)|(res.ci_hi<0))).sum())}/{len(FR)}, "
       f"test {int(((res.protocol=='test') & ((res.ci_lo>0)|(res.ci_hi<0))).sum())}/{len(FR)}")
 try:
     import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
@@ -81,6 +81,6 @@ try:
         a.axhline(y.mean() if prot == 'cv' else y_te.mean(), color='grey', ls=':', label='Prevalence')
         a.set_title({'cv': 'Cross-validation (n = 493)', 'test': 'Official test partition (n = 197)'}[prot]); a.set_xlabel('% of patients flagged (highest scores)')
     ax[0].set_ylabel('Precision (PPV)'); ax[0].legend(fontsize=8); plt.tight_layout(); plt.savefig('precision_at_k.png', dpi=200)
-    print('precision_at_k.png ecrit')
+    print('precision_at_k.png written')
 except Exception as e:
-    print('figure non produite :', e)
+    print('figure not produced:', e)

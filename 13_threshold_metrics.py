@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-13_threshold_metrics.py : AUPRC, MCC et metriques a seuil (reponse a une demande eventuelle
-                          de relecteur, cf. checklist Kline et al. JIIM 2026)
+13_threshold_metrics.py: AUPRC, MCC and threshold-based metrics (response to a possible
+                         reviewer request, cf. Kline et al. JIIM 2026 checklist)
 =====================================================================================
-Meme donnees, memes plis (StratifiedKFold 5, shuffle, graine 42), memes modeles a
-hyperparametres fixes et memes tirages bootstrap que 03_revision.py (meme generateur,
-meme ordre de generation : IDX_CV puis IDX_TE). Les predictions ne sont pas ré-ajustees
-dans les re-echantillons (comme pour l'AUC).
+Same data, same folds (5-fold StratifiedKFold, shuffle, seed 42), same models with
+fixed hyperparameters and same bootstrap draws as 03_revision.py (same generator,
+same generation order: IDX_CV then IDX_TE). The predictions are not refitted
+within the resamples (as for the AUC).
 
-Metriques
-  - AUPRC = precision moyenne (average_precision_score). Reference "au hasard" = prevalence.
-  - Metriques a seuil, SANS regler le seuil sur les donnees evaluees :
-      (a) seuil 0.5 sur la probabilite (LR et SVM sont 'balanced' ; GBM et RF ne le sont pas :
-          pour eux ce seuil n'a pas de sens, il n'est donc applique qu'a LR) ;
-      (b) seuil "prevalence" : on signale les k patients au score le plus eleve, avec
-          k = prevalence du jeu d'ENTRAINEMENT x taille du jeu evalue. Applicable a tous les
-          modeles ; ne depend que de la prevalence d'entrainement, pas des labels evalues.
-    -> sensibilite, specificite, precision (PPV), exactitude equilibree, F1, MCC.
-  - Differences appariees (imagerie - clinique) : IC 95 % bootstrap percentile (B = 2000).
-    Pas de p-value ni de correction de Holm : analyse secondaire, descriptive.
+Metrics
+  - AUPRC = average precision (average_precision_score). "Chance" reference = prevalence.
+  - Threshold-based metrics, WITHOUT tuning the threshold on the evaluated data:
+      (a) threshold 0.5 on the probability (LR and SVM are 'balanced'; GBM and RF are not:
+          for them this threshold is meaningless, so it is applied to LR only);
+      (b) "prevalence" threshold: the k patients with the highest score are flagged, with
+          k = prevalence of the TRAINING set x size of the evaluated set. Applicable to all
+          models; depends only on the training prevalence, not on the evaluated labels.
+    -> sensitivity, specificity, precision (PPV), balanced accuracy, F1, MCC.
+  - Paired differences (imaging - clinical): 95 % percentile bootstrap CI (B = 2000).
+    No p-value and no Holm correction: secondary, descriptive analysis.
 
-Usage (dossier qui contient metadata.csv et features_regional.csv) :
+Usage (folder containing metadata.csv and features_regional.csv):
     python 13_threshold_metrics.py > threshold_metrics_output.txt 2>&1
-Sorties : results_threshold_metrics.csv, results_threshold_metrics_diff.csv
+Outputs: results_threshold_metrics.csv, results_threshold_metrics_diff.csv
 """
 import warnings
 import numpy as np
@@ -49,8 +49,8 @@ R = pd.read_csv('features_regional.csv').values
 assert len(R) == n
 AGE_MD = meta[['md', 'age']].values
 AGE = meta[['age']].values
-CLIN = meta[['md', 'age', 'tds_mean', 'tds_min']].values      # clinique complete (4 variables)
-SETS = {'md+age': AGE_MD, 'md+age+tds': CLIN, 'age': AGE, 'rnflt+clinical': np.hstack([R, CLIN]),   # modele principal (31 variables)
+CLIN = meta[['md', 'age', 'tds_mean', 'tds_min']].values      # full clinical block (4 variables)
+SETS = {'md+age': AGE_MD, 'md+age+tds': CLIN, 'age': AGE, 'rnflt+clinical': np.hstack([R, CLIN]),   # main model (31 variables)
         'rnflt+md+age': np.hstack([R, AGE_MD]), 'rnflt+age': np.hstack([R, AGE])}
 
 
@@ -73,7 +73,7 @@ def score(clf, X):
 
 
 def run(make, X):
-    """Memes predictions out-of-fold poolees et memes predictions test que 03_revision.py."""
+    """Same pooled out-of-fold predictions and same test predictions as 03_revision.py."""
     skf = StratifiedKFold(n_splits=N_SPLITS, shuffle=True, random_state=SEED)
     oof = np.zeros(n)
     for tr, te in skf.split(X, y):
@@ -101,24 +101,24 @@ def conf_metrics(yt, pred):
 
 
 def topk_labels(s, k):
-    """1 pour les k scores les plus eleves (departage par l'ordre des rangs)."""
+    """1 for the k highest scores (ties broken by rank order)."""
     lab = np.zeros(len(s), int)
     lab[np.argsort(-rankdata(s, method='ordinal'))[:k]] = 1
     return lab
 
 
-# tirages identiques a 03_revision.py (meme graine, meme ordre de generation)
+# draws identical to 03_revision.py (same seed, same generation order)
 rng = np.random.default_rng(SEED)
 IDX_CV = rng.integers(0, n, size=(N_BOOT, n))
 IDX_TE = rng.integers(0, n_te, size=(N_BOOT, n_te))
 
-prev_train_cv = {}    # prevalence d'entrainement par protocole
+prev_train_cv = {}    # training prevalence by protocol
 prev_train_te = float(y[~is_test].mean())
-prev_all = float(y.mean())     # CV : prevalence des plis d'entrainement ~ prevalence globale (stratifie)
+prev_all = float(y.mean())     # CV: prevalence of the training folds ~ overall prevalence (stratified)
 K_CV = int(round(prev_all * n)); K_TE = int(round(prev_train_te * n_te))
-print(f'Patients {n} (train {int((~is_test).sum())} / test {n_te}) ; positifs {y.sum()} ({prev_all*100:.1f} %) ; '
+print(f'Patients {n} (train {int((~is_test).sum())} / test {n_te}); positives {y.sum()} ({prev_all*100:.1f} %); '
       f'test {y_te.sum()} ({y_te.mean()*100:.1f} %)')
-print(f'Seuil "prevalence" : k = {K_CV} patients signales en CV, {K_TE} sur le test\n')
+print(f'"Prevalence" threshold: k = {K_CV} patients flagged in CV, {K_TE} on the test set\n')
 
 
 def boot_metric(yt, s, lab, IDX, fn):
@@ -156,26 +156,26 @@ for mname, make in MODELS.items():
 res = pd.DataFrame(rows)
 res.to_csv('results_threshold_metrics.csv', index=False)
 
-# controle d'integrite : on retrouve les AUC ancrees de 03_revision.py
+# integrity check: the anchored AUCs of 03_revision.py are recovered
 a_cv = fast_auc(y, store[('LR', 'md+age', 'cv')]['s']); a_te = fast_auc(y_te, store[('LR', 'md+age', 'test')]['s'])
 ap_cv = fast_auc(y, store[('LR', 'rnflt+clinical', 'cv')]['s']) - fast_auc(y, store[('LR', 'md+age+tds', 'cv')]['s'])
-print(f'CONTROLE md+age (LR) : AUC CV {a_cv:.3f} (attendu 0.788) / test {a_te:.3f} (attendu 0.801) -> '
-      f'{"OK" if abs(a_cv-0.788) < 5e-4 and abs(a_te-0.801) < 5e-4 else "ECART : verifier"}')
-print(f'CONTROLE primaire (LR rnflt+clinical - md+age+tds, CV) : {ap_cv:+.3f} (attendu +0.001) -> '
-      f'{"OK" if abs(ap_cv-0.001) < 6e-4 else "ECART : verifier"}\n')
+print(f'CHECK md+age (LR): AUC CV {a_cv:.3f} (expected 0.788) / test {a_te:.3f} (expected 0.801) -> '
+      f'{"OK" if abs(a_cv-0.788) < 5e-4 and abs(a_te-0.801) < 5e-4 else "MISMATCH: check"}')
+print(f'CHECK primary (LR rnflt+clinical - md+age+tds, CV): {ap_cv:+.3f} (expected +0.001) -> '
+      f'{"OK" if abs(ap_cv-0.001) < 6e-4 else "MISMATCH: check"}\n')
 
 pd.set_option('display.width', 200)
 show = res[res.model == 'LR'].round(3)
-print('=== LR : AUROC, AUPRC et metriques a seuil ===')
+print('=== LR: AUROC, AUPRC and threshold-based metrics ===')
 print(show[['features', 'protocol', 'rule', 'prevalence', 'AUROC', 'AUPRC', 'n_flagged', 'sens', 'spec',
             'ppv', 'bal_acc', 'f1', 'mcc']].to_string(index=False))
 
-# ---- differences appariees avec IC bootstrap ----
-COMP = [('rnflt+clinical', 'md+age+tds', 'PRIMAIRE (03_revision.py) : 27 descripteurs + 4 var. cliniques vs 4 var. cliniques'),
-        ('rnflt+clinical', 'md+age', 'secondaire : vs md+age'),
-        ('rnflt+md+age', 'md+age', 'secondaire : 27 descripteurs + md+age vs md+age'),
-        ('rnflt+age', 'md+age', 'R4-d : imagerie sans MD vs MD+age'),
-        ('rnflt+age', 'age', 'R4-d : imagerie sans MD vs age seul')]
+# ---- paired differences with bootstrap CIs ----
+COMP = [('rnflt+clinical', 'md+age+tds', 'PRIMARY (03_revision.py): 27 descriptors + 4 clinical variables vs 4 clinical variables'),
+        ('rnflt+clinical', 'md+age', 'secondary: vs md+age'),
+        ('rnflt+md+age', 'md+age', 'secondary: 27 descriptors + md+age vs md+age'),
+        ('rnflt+age', 'md+age', 'R4-d: imaging without MD vs MD+age'),
+        ('rnflt+age', 'age', 'R4-d: imaging without MD vs age alone')]
 drows = []
 for mname in MODELS:
     for a, b, why in COMP:
@@ -183,7 +183,7 @@ for mname in MODELS:
             continue
         for prot, IDX in (('cv', IDX_CV), ('test', IDX_TE)):
             A, B = store[(mname, a, prot)], store[(mname, b, prot)]
-            # AUROC / AUPRC : une seule fois (ne dependent pas du seuil)
+            # AUROC / AUPRC: only once (they do not depend on the threshold)
             jobs = [('score', 'AUROC', 'topk_prev'), ('score', 'AUPRC', 'topk_prev')]
             jobs += [(rule, met, rule) for rule in A['labs'] for met in ('MCC', 'bal_acc')]
             for rule_name, met, lab_key in jobs:
@@ -199,8 +199,8 @@ for mname in MODELS:
                               'B_valid': len(d)})
 dd = pd.DataFrame(drows)
 dd.to_csv('results_threshold_metrics_diff.csv', index=False)
-print('\n=== Differences appariees (IC 95 % bootstrap, B = 2000, descriptif) ===')
+print('\n=== Paired differences (95 % bootstrap CI, B = 2000, descriptive) ===')
 print(dd.round(3)[['model', 'comparison', 'protocol', 'metric', 'rule', 'diff', 'ci_lo', 'ci_hi']].to_string(index=False))
 n_ex = int((dd.ci_lo > 0).sum() + (dd.ci_hi < 0).sum())
-print(f'\nDifferences dont l\'IC exclut 0 : {n_ex} / {len(dd)}')
-print('\nTermine : results_threshold_metrics.csv, results_threshold_metrics_diff.csv')
+print(f'\nDifferences whose CI excludes 0: {n_ex} / {len(dd)}')
+print('\nDone: results_threshold_metrics.csv, results_threshold_metrics_diff.csv')

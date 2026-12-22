@@ -1,30 +1,30 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ETAPE 3 - Analyses de revision, VERSION 3.3 (JIIM, manuscrit JDIM-D-26-03349)
-===========================================================================
-Memes plis et meme partition que 02_benchmark.py (StratifiedKFold 5 plis,
-graine 42 ; split officiel reconstruit : numero de fichier <= 300 = train,
-> 300 = test). Les tirages bootstrap sont identiques a la version 2 : les
-resultats deja obtenus sont reproduits a l'identique.
+STEP 3 - Revision analyses, VERSION 3.3 (JIIM, manuscript JDIM-D-26-03349)
+=========================================================================
+Same folds and same partition as 02_benchmark.py (5-fold StratifiedKFold,
+seed 42; reconstructed official split: file number <= 300 = train,
+> 300 = test). The bootstrap draws are identical to version 2: results
+already obtained are reproduced exactly.
 
-  0. Controle : reproduit md+age = 0.788 (CV) / 0.801 (test)
-  A. IC bootstrap (2000) sur les AUC, CV et partition officielle
-  B. Differences d'AUC APPARIEES + IC 95 % + p-value bootstrap + correction
-     de Holm (famille = 48 comparaisons imagerie vs clinique)
-  C. Modeles non lineaires (GBM, RF, SVM-RBF), hyperparametres FIXES
-  D. Six definitions de progression (AUC, AUPRC, IC, difference appariee)
-  E. Odds ratios par ecart-type (md+age ; md+age+tds ; rnflt+clinique)
-  F. Complexite : structure du modele, temps d'entrainement et d'inference
-     (echauffement + mediane + percentile 95)
-  G. Ablation par GROUPES de variables (retrait / ajout d'un groupe)
-  H. Correlations (Spearman) et VIF des variables cliniques
-  I. Sensibilite : 25 descripteurs (sans le secteur temporal etroit 0-45)
-  J. Fichier run_info.txt (versions, graines, hyperparametres)
+  0. Check: reproduces md+age = 0.788 (CV) / 0.801 (test)
+  A. Bootstrap CIs (2000) on the AUCs, CV and official partition
+  B. PAIRED AUC differences + 95 % CI + bootstrap p-value + Holm correction
+     (family = 48 comparisons imaging vs clinical)
+  C. Non-linear models (GBM, RF, RBF-SVM), FIXED hyperparameters
+  D. Six progression definitions (AUC, AUPRC, CI, paired difference)
+  E. Odds ratios per standard deviation (md+age; md+age+tds; rnflt+clinical)
+  F. Complexity: model structure, training and inference time
+     (warm-up + median + 95th percentile)
+  G. Ablation by GROUPS of variables (removal / addition of a group)
+  H. Correlations (Spearman) and VIF of the clinical variables
+  I. Sensitivity: 25 descriptors (without the narrow temporal sector 0-45)
+  J. run_info.txt file (versions, seeds, hyperparameters)
 
-Si des fichiers features_deep_*.npy existent, ils sont evalues aussi.
+If features_deep_*.npy files exist, they are evaluated too.
 
-Usage (depuis le dossier qui contient metadata.csv) :
+Usage (from the folder that contains metadata.csv):
     python 03_revision.py > revision_output.txt 2>&1
 """
 import glob, os, sys, time, platform, warnings
@@ -45,30 +45,30 @@ warnings.filterwarnings('ignore')
 TARGET = 'prog5'
 SEED = 42
 N_SPLITS = 5
-N_BOOT = 2000          # tirages pour les IC (inchanges : memes valeurs que les versions precedentes)
-N_BOOT_P = 20000       # tirages SEPARES pour les p-values (resolution 1e-4 au lieu de 1e-3)
+N_BOOT = 2000          # draws for the CIs (unchanged: same values as the previous versions)
+N_BOOT_P = 20000       # SEPARATE draws for the p-values (resolution 1e-4 instead of 1e-3)
 SPLIT_AT = 300
 
 # ----------------------------------------------------------------------
-# DONNEES
+# DATA
 # ----------------------------------------------------------------------
 meta = pd.read_csv('metadata.csv')
 y = meta[TARGET].values.astype(int)
 meta['num'] = meta.file.str.extract(r'(\d+)').astype(int)
 is_test = (meta.num > SPLIT_AT).values
 n = len(meta)
-print(f'Patients : {n}   Positifs : {y.sum()} ({y.mean()*100:.1f} %)')
-print(f'Train : {int((~is_test).sum())}   Test : {int(is_test.sum())}\n')
+print(f'Patients: {n}   Positives: {y.sum()} ({y.mean()*100:.1f} %)')
+print(f'Train: {int((~is_test).sum())}   Test: {int(is_test.sum())}\n')
 
-# --- controles d'integrite (fuite train/test, correspondance lignes) ---
-assert meta.file.is_unique, 'fichiers dupliques dans metadata.csv'
+# --- integrity checks (train/test leakage, row correspondence) ---
+assert meta.file.is_unique, 'duplicated files in metadata.csv'
 _tr_ids = set(meta.file[~is_test]); _te_ids = set(meta.file[is_test])
-assert not (_tr_ids & _te_ids), 'patients communs entre train et test'
-print(f'CONTROLE integrite : {len(_tr_ids)} train, {len(_te_ids)} test, 0 fichier commun, '
-      f'{meta.file.nunique()} fichiers uniques (1 scan par patient)  ->  OK')
+assert not (_tr_ids & _te_ids), 'patients shared between train and test'
+print(f'INTEGRITY CHECK: {len(_tr_ids)} train, {len(_te_ids)} test, 0 shared file, '
+      f'{meta.file.nunique()} unique files (1 scan per patient)  ->  OK')
 has_tds = 'tds_mean' in meta.columns
 RDF = pd.read_csv('features_regional.csv')
-assert len(RDF) == n, 'features_regional.csv et metadata.csv n\'ont pas le meme nombre de lignes'
+assert len(RDF) == n, 'features_regional.csv and metadata.csv do not have the same number of rows'
 RCOLS = list(RDF.columns)
 R = RDF.values
 AGE_MD = meta[['md', 'age']].values
@@ -83,20 +83,20 @@ SETS = {
     'rnflt':           R,
     'rnflt+md+age':    np.hstack([R, AGE_MD]),
     'rnflt+clinical':  np.hstack([R, CLIN]),
-    'rnflt+age':       np.hstack([R, meta[['age']].values]),   # imagerie SANS md (R4-d)
+    'rnflt+age':       np.hstack([R, meta[['age']].values]),   # imaging WITHOUT md (R4-d)
 }
 for f in sorted(glob.glob('features_deep_*.npy')):
     nm = os.path.basename(f).replace('features_deep_', '').replace('.npy', '')
     X = np.load(f)
     if len(X) != n:
-        print(f'   [ignore] {f} : {len(X)} lignes, attendu {n}')
+        print(f'   [ignored] {f}: {len(X)} rows, expected {n}')
         continue
     SETS[f'deep_{nm}'] = X
     SETS[f'deep_{nm}+clinical'] = np.hstack([X, CLIN])
-print('Representations :', ', '.join(f'{k}({v.shape[1]})' for k, v in SETS.items()))
+print('Representations:', ', '.join(f'{k}({v.shape[1]})' for k, v in SETS.items()))
 
 # ----------------------------------------------------------------------
-# MODELES (hyperparametres fixes a priori, aucune recherche)
+# MODELS (hyperparameters fixed a priori, no search)
 # ----------------------------------------------------------------------
 def make_lr():
     return make_pipeline(StandardScaler(),
@@ -115,8 +115,8 @@ def make_svm():
                          SVC(kernel='rbf', C=1.0, gamma='scale',
                              class_weight='balanced'))
 def make_lrcv():
-    """LR dont la penalisation C est choisie par CV interne (5 plis, AUC),
-    a l'interieur de chaque pli d'entrainement : aucune fuite vers le pli de test."""
+    """LR whose penalty C is chosen by inner CV (5 folds, AUC),
+    inside each training fold: no leakage to the test fold."""
     inner = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
     return make_pipeline(StandardScaler(),
                          LogisticRegressionCV(Cs=[1e-4, 1e-3, 1e-2, 1e-1, 1.0],
@@ -127,14 +127,14 @@ MODELS = {'LR': make_lr, 'GBM': make_gbm, 'RF': make_rf, 'SVM': make_svm,
           'LRcv': make_lrcv}
 
 def score(clf, X):
-    """Score continu pour l'AUC (proba si disponible, sinon decision)."""
+    """Continuous score for the AUC (probability if available, otherwise decision function)."""
     last = clf.steps[-1][1] if hasattr(clf, 'steps') else clf
     if isinstance(last, SVC):
         return clf.decision_function(X)
     return clf.predict_proba(X)[:, 1]
 
 def run(make, X, yy, test_mask):
-    """Predictions out-of-fold poolees (CV) + predictions sur le test officiel."""
+    """Pooled out-of-fold predictions (CV) + predictions on the official test set."""
     skf = StratifiedKFold(n_splits=N_SPLITS, shuffle=True, random_state=SEED)
     oof = np.zeros(len(yy))
     for tr, te in skf.split(X, yy):
@@ -144,7 +144,7 @@ def run(make, X, yy, test_mask):
     return oof, hold
 
 # ----------------------------------------------------------------------
-# AUC rapide + bootstrap apparie (memes tirages pour TOUS les modeles)
+# Fast AUC + paired bootstrap (same draws for ALL models)
 # ----------------------------------------------------------------------
 def fast_auc(yt, s):
     r = rankdata(s)
@@ -156,7 +156,7 @@ IDX_CV = rng.integers(0, n, size=(N_BOOT, n))
 n_te = int(is_test.sum())
 IDX_TE = rng.integers(0, n_te, size=(N_BOOT, n_te))
 y_te = y[is_test]
-# tirages supplementaires, generes APRES les precedents : les IC (B = 2000) restent identiques
+# additional draws, generated AFTER the previous ones: the CIs (B = 2000) stay identical
 IDX_P_CV = rng.integers(0, n, size=(N_BOOT_P, n))
 IDX_P_TE = rng.integers(0, n_te, size=(N_BOOT_P, n_te))
 
@@ -174,7 +174,7 @@ def ci(v):
     return np.percentile(v, 2.5), np.percentile(v, 97.5)
 
 def boot_p(d):
-    """p-value bootstrap bilaterale pour H0 : difference = 0."""
+    """Two-sided bootstrap p-value for H0: difference = 0."""
     d = d[~np.isnan(d)]
     b = len(d)
     lo = (np.sum(d <= 0) + 1) / (b + 1)
@@ -182,7 +182,7 @@ def boot_p(d):
     return float(min(1.0, 2 * min(lo, hi)))
 
 def holm(pvals):
-    """Correction de Holm (controle du risque d'erreur familial)."""
+    """Holm correction (control of the family-wise error rate)."""
     p = np.asarray(pvals, float)
     m = len(p)
     order = np.argsort(p)
@@ -194,14 +194,14 @@ def holm(pvals):
     return adj
 
 # ----------------------------------------------------------------------
-# 0 + A + C : tous les modeles x toutes les representations
+# 0 + A + C: all models x all representations
 # ----------------------------------------------------------------------
 PRED, BOOT, BOOTP, rows = {}, {}, {}, []
-print('\n[A/C] Entrainement et evaluation...')
+print('\n[A/C] Training and evaluation...')
 for mname, make in MODELS.items():
     for rname, X in SETS.items():
         if rname.startswith('deep_') and mname not in ('LR', 'LRcv'):
-            continue          # sonde lineaire seulement pour les encodeurs (n=493, d>=384)
+            continue          # linear probe only for the encoders (n=493, d>=384)
         t0 = time.time()
         oof, hold = run(make, X, y, is_test)
         PRED[(mname, rname)] = (oof, hold)
@@ -226,22 +226,22 @@ res.to_csv('results_revision.csv', index=False)
 
 chk = res[(res.model == 'LR') & (res.representation == 'md+age')].iloc[0]
 ok = abs(chk.AUC_cv - 0.788) < 0.0015 and abs(chk.AUC_test - 0.801) < 0.0015
-print('\n[0] CONTROLE : LR md+age  CV = %.3f (attendu 0.788)   test = %.3f '
-      '(attendu 0.801)  ->  %s' % (chk.AUC_cv, chk.AUC_test,
-      'OK' if ok else 'ECART : verifier metadata.csv / graine / split'))
+print('\n[0] CHECK: LR md+age  CV = %.3f (expected 0.788)   test = %.3f '
+      '(expected 0.801)  ->  %s' % (chk.AUC_cv, chk.AUC_test,
+      'OK' if ok else 'MISMATCH: check metadata.csv / seed / split'))
 if not ok:
-    print('   !! Les valeurs ne reproduisent pas le manuscrit. Ne PAS '
-          'utiliser les sorties avant d\'avoir trouve la cause.')
+    print('   !! The values do not reproduce the manuscript. Do NOT '
+          'use the outputs before the cause has been found.')
 
 # ----------------------------------------------------------------------
-# B : differences appariees + p bootstrap + Holm
+# B: paired differences + bootstrap p + Holm
 # ----------------------------------------------------------------------
-print('\n[B] Differences d\'AUC appariees (A - B), p bootstrap, Holm')
+print('\n[B] Paired AUC differences (A - B), bootstrap p, Holm')
 IMG_PAIRS = [('rnflt', 'md'), ('rnflt', 'md+age'), ('rnflt', 'md+age+tds'),
              ('rnflt+md+age', 'md+age'), ('rnflt+clinical', 'md+age+tds'),
              ('rnflt+clinical', 'md'), ('rnflt+clinical', 'md+age')]
 CLIN_PAIRS = [('md+age+tds', 'md+age'), ('md+age', 'md')]
-NOMD_PAIRS = [('rnflt+age', 'md+age'), ('rnflt+age', 'age')]   # imagerie sans perimetrie (R4-d)
+NOMD_PAIRS = [('rnflt+age', 'md+age'), ('rnflt+age', 'age')]   # imaging without perimetry (R4-d)
 pairs = [(a, b, 'imaging') for a, b in IMG_PAIRS] + \
         [(a, b, 'clinical') for a, b in CLIN_PAIRS] + \
         [(a, b, 'no_md') for a, b in NOMD_PAIRS]
@@ -283,43 +283,43 @@ dd['significant_holm'] = dd.p_holm < 0.05
 dd.to_csv('results_paired_diff.csv', index=False)
 
 prim = dd[dd.primary].iloc[0]
-print(f'   COMPARAISON PRINCIPALE (LR, CV, rnflt+clinical - md+age+tds) : '
+print(f'   MAIN COMPARISON (LR, CV, rnflt+clinical - md+age+tds): '
       f'{prim.diff_AUC:+.3f} [{prim.lo:+.3f}, {prim.hi:+.3f}]  p_boot = {prim.p_boot:.3f}')
 img = dd[dd.family == 'imaging']
-print(f'   Famille "imaging" : {len(img)} comparaisons '
-      f'({img.model.nunique()} modeles x {len(IMG_PAIRS)} paires x 2 protocoles)')
-print(f'   IC excluant 0 (nominal) : {int(img.CI_excludes_0.sum())}   '
-      f'significatives apres Holm : {int(img.significant_holm.sum())}')
+print(f'   Family "imaging": {len(img)} comparisons '
+      f'({img.model.nunique()} models x {len(IMG_PAIRS)} pairs x 2 protocols)')
+print(f'   CI excluding 0 (nominal): {int(img.CI_excludes_0.sum())}   '
+      f'significant after Holm: {int(img.significant_holm.sum())}')
 nom = img[img.p_boot < 0.05].sort_values('p_boot')
 if len(nom):
-    print('   Comparaisons nominalement significatives (p_boot < 0.05) :')
+    print('   Nominally significant comparisons (p_boot < 0.05):')
     for _, r in nom.iterrows():
         print(f'      {r.model:4} {r.A:16} - {r.B:12} [{r.protocol:4}] '
               f'{r.diff_AUC:+.3f} [{r.lo:+.3f},{r.hi:+.3f}]  '
               f'p={r.p_boot:.4f}  p_holm={r.p_holm:.3f}')
-print('   LR, toutes les paires :')
+print('   LR, all pairs:')
 for _, r in dd[(dd.model == 'LR') & (dd.family != 'deep')].iterrows():
     print(f'      {r.A:16} - {r.B:12} [{r.protocol:4}] {r.diff_AUC:+.3f} '
           f'[{r.lo:+.3f}, {r.hi:+.3f}]  p={r.p_boot:.3f}')
 
-# --- imagerie SANS md (R4-d) ---
-print('   Imagerie sans perimetrie (rnflt + age), LR :')
+# --- imaging WITHOUT md (R4-d) ---
+print('   Imaging without perimetry (rnflt + age), LR:')
 for _, r in dd[(dd.model == 'LR') & (dd.family == 'no_md')].iterrows():
     print(f'      {r.A:16} - {r.B:12} [{r.protocol:4}] {r.diff_AUC:+.3f} '
           f'[{r.lo:+.3f}, {r.hi:+.3f}]  p={r.p_boot:.4f}')
 
-# --- table des familles de comparaisons (statut inferentiel) ---
+# --- table of comparison families (inferential status) ---
 fam_def = {
-    'primary':        ('1 comparaison : LR, CV, rnflt+clinical - md+age+tds',
-                       'Comparaison principale (conception de l\'etude ; non enregistree formellement)'),
-    'imaging':        ('4 modeles x 7 paires x 2 protocoles', 'Secondaire : Holm dans la famille'),
-    'clinical':       ('4 modeles x 2 paires x 2 protocoles', 'Secondaire : Holm dans la famille'),
-    'no_md':          ('4 modeles x 2 paires x 2 protocoles', 'Secondaire (imagerie sans md) : Holm dans la famille'),
-    'deep':           ('sondes LR C=1 : encodeurs vs baseline clinique', 'Secondaire : Holm dans la famille'),
-    'imaging_tuned':  ('LRcv', 'EXPLORATOIRE : IC seulement (artefact de poolage, voir 05/06)'),
-    'clinical_tuned': ('LRcv', 'EXPLORATOIRE : IC seulement (artefact de poolage, voir 05/06)'),
-    'no_md_tuned':    ('LRcv', 'EXPLORATOIRE : IC seulement'),
-    'deep_tuned':     ('LRcv encodeurs vs baseline LRcv', 'EXPLORATOIRE : IC seulement (voir 06 pour la baseline LR C=1)'),
+    'primary':        ('1 comparison: LR, CV, rnflt+clinical - md+age+tds',
+                       'Primary comparison (study design; not formally preregistered)'),
+    'imaging':        ('4 models x 7 pairs x 2 protocols', 'Secondary: Holm within the family'),
+    'clinical':       ('4 models x 2 pairs x 2 protocols', 'Secondary: Holm within the family'),
+    'no_md':          ('4 models x 2 pairs x 2 protocols', 'Secondary (imaging without md): Holm within the family'),
+    'deep':           ('LR C=1 probes: encoders vs clinical baseline', 'Secondary: Holm within the family'),
+    'imaging_tuned':  ('LRcv', 'EXPLORATORY: CIs only (pooling artefact, see 05/06)'),
+    'clinical_tuned': ('LRcv', 'EXPLORATORY: CIs only (pooling artefact, see 05/06)'),
+    'no_md_tuned':    ('LRcv', 'EXPLORATORY: CIs only'),
+    'deep_tuned':     ('LRcv encoders vs LRcv baseline', 'EXPLORATORY: CIs only (see 06 for the LR C=1 baseline)'),
 }
 frows = [{'family': 'primary', 'n_comparisons': 1, 'definition': fam_def['primary'][0],
           'status': fam_def['primary'][1]}]
@@ -330,19 +330,19 @@ for f_ in dd.family.unique():
                   'n_significant_holm': int(dd.loc[dd.family == f_, 'significant_holm'].sum()),
                   'min_p_boot': float(dd.loc[dd.family == f_, 'p_boot'].min())})
 pd.DataFrame(frows).to_csv('results_families.csv', index=False)
-print(f'\n   Plus petite p-value possible : {2/(N_BOOT_P+1):.5f} (B = {N_BOOT_P}) ; '
-      f'seuil de Holm pour la famille imaging : {0.05/len(img):.5f}')
-print('   Familles (results_families.csv) :')
+print(f'\n   Smallest possible p-value: {2/(N_BOOT_P+1):.5f} (B = {N_BOOT_P}) ; '
+      f'Holm threshold for the imaging family: {0.05/len(img):.5f}')
+print('   Families (results_families.csv):')
 for r in frows[1:]:
-    print(f"      {r['family']:15} {r['n_comparisons']:3d} comparaisons   "
-          f"IC excluant 0 : {r['n_CI_excludes_0']:2d}   significatives Holm : {r['n_significant_holm']:2d}   "
-          f"p min = {r['min_p_boot']:.4f}   [{r['status']}]")
+    print(f"      {r['family']:15} {r['n_comparisons']:3d} comparisons   "
+          f"CI excluding 0: {r['n_CI_excludes_0']:2d}   Holm-significant: {r['n_significant_holm']:2d}   "
+          f"min p = {r['min_p_boot']:.4f}   [{r['status']}]")
 
 # ----------------------------------------------------------------------
-# D : six definitions de progression
+# D: six progression definitions
 # ----------------------------------------------------------------------
-print('\n[D] Six definitions de progression (LR, CV 5 plis stratifie sur chaque label)')
-print('    Positifs comptes sur la COHORTE entiere (n = %d).' % n)
+print('\n[D] Six progression definitions (LR, 5-fold CV stratified on each label)')
+print('    Positives counted on the WHOLE COHORT (n = %d).' % n)
 names = {0: 'progression.md', 1: 'progression.vfi', 2: 'progression.td_pointwise',
          3: 'progression.md_fast', 4: 'progression.md_fast_no_p_cut',
          5: 'progression.td_pointwise_no_p_cut'}
@@ -352,7 +352,7 @@ prog_cols = sorted([c for c in meta.columns if c.startswith('prog') and c[4:].is
 for pc in prog_cols:
     yl = meta[pc].values.astype(int)
     if yl.sum() < 10 or (len(yl) - yl.sum()) < 10:
-        print(f'   {pc}: trop peu de positifs ({yl.sum()}), ignore')
+        print(f'   {pc}: too few positives ({yl.sum()}), ignored')
         continue
     out = {'label': pc, 'name': names.get(int(pc[4:]), pc),
            'n_pos': int(yl.sum()), 'n_neg': int(len(yl) - yl.sum()),
@@ -389,14 +389,14 @@ for _, r in lab.iterrows():
           f'md+age {r["AUC_md+age"]:.3f}  md+age+tds {r["AUC_md+age+tds"]:.3f}  '
           f'rnflt {r["AUC_rnflt"]:.3f}  rnflt+clin {r["AUC_rnflt+clinical"]:.3f}  '
           f'diff {r["diff_rnflt+clin_minus_md+age+tds"]:+.3f} '
-          f'[{r.diff_lo:+.3f},{r.diff_hi:+.3f}]  largeur x{r.width_ratio_vs_prog5:.1f}')
+          f'[{r.diff_lo:+.3f},{r.diff_hi:+.3f}]  width x{r.width_ratio_vs_prog5:.1f}')
 
 # ----------------------------------------------------------------------
-# E : coefficients standardises et odds ratios (LR, L2, C = 1)
+# E: standardised coefficients and odds ratios (LR, L2, C = 1)
 # ----------------------------------------------------------------------
-print('\n[E] Odds ratios par ecart-type (LR L2 C=1 class_weight=balanced, 1000 bootstrap)')
-print('    Evenement predit : progression.td_pointwise_no_p_cut = 1.')
-print('    md : valeurs plus NEGATIVES = champ visuel plus altere ; OR par +1 SD de md.')
+print('\n[E] Odds ratios per standard deviation (LR L2 C=1 class_weight=balanced, 1000 bootstrap)')
+print('    Predicted event: progression.td_pointwise_no_p_cut = 1.')
+print('    md: more NEGATIVE values = more damaged visual field; OR per +1 SD of md.')
 fn = {'md+age': ['md', 'age'],
       'md+age+tds': CLIN_COLS,
       'rnflt+clinical': RCOLS + CLIN_COLS}
@@ -421,12 +421,12 @@ for rname in ('md+age', 'md+age+tds', 'rnflt+clinical'):
 oo = pd.DataFrame(orows)
 oo.to_csv('results_oddsratios.csv', index=False)
 print(oo[oo.model.isin(['md+age', 'md+age+tds'])].round(3).to_string(index=False))
-print('    (rnflt+clinical : voir results_oddsratios.csv ; descriptif, instable)')
+print('    (rnflt+clinical: see results_oddsratios.csv; descriptive, unstable)')
 
 # ----------------------------------------------------------------------
-# F : complexite et temps (CPU), echauffement + mediane + p95
+# F: complexity and timing (CPU), warm-up + median + p95
 # ----------------------------------------------------------------------
-print('\n[F] Complexite et temps (CPU, entrainement sur les %d patients)' % n)
+print('\n[F] Complexity and timing (CPU, training on the %d patients)' % n)
 def timeit(fn_, reps, warm):
     for _ in range(warm):
         fn_()
@@ -445,7 +445,7 @@ for mname, make in MODELS.items():
         c = make().fit(X, y)
         last = c.steps[-1][1] if hasattr(c, 'steps') else c
         if mname == 'RF':
-            c.set_params(n_jobs=1)   # latence reelle, sans cout de demarrage des threads
+            c.set_params(n_jobs=1)   # real latency, without thread start-up cost
         x1 = X[:1]
         p1_med, p1_p95, _ = timeit(lambda: score(c, x1), 300, 20)
         pa_med, pa_p95, _ = timeit(lambda: score(c, X), 30, 3)
@@ -470,9 +470,9 @@ for mname, make in MODELS.items():
 pd.DataFrame(trows).to_csv('results_timing.csv', index=False)
 
 # ----------------------------------------------------------------------
-# G : ablation par GROUPES de variables (LR)
+# G: ablation by GROUPS of variables (LR)
 # ----------------------------------------------------------------------
-print('\n[G] Ablation par groupes de variables (LR)')
+print('\n[G] Ablation by variable groups (LR)')
 GROUPS = {
     'global':  [i for i, c in enumerate(RCOLS) if c in ('mean', 'std', 'p10', 'p50', 'p90')],
     'sectors': [i for i, c in enumerate(RCOLS) if c.split('_')[0] in ('S', 'N', 'I', 'T', 'T2')],
@@ -480,9 +480,9 @@ GROUPS = {
 }
 cover = sorted(sum(GROUPS.values(), []))
 if cover != list(range(len(RCOLS))):
-    print('   !! Les groupes ne couvrent pas exactement les colonnes regionales : '
+    print('   !! The groups do not exactly cover the regional columns: '
           f'{len(cover)} / {len(RCOLS)}')
-print('   Tailles : ' + ', '.join(f'{k}={len(v)}' for k, v in GROUPS.items())
+print('   Sizes: ' + ', '.join(f'{k}={len(v)}' for k, v in GROUPS.items())
       + f', clinical={len(CLIN_COLS)}')
 BLOCK = {g: R[:, idx] for g, idx in GROUPS.items()}
 BLOCK['clinical'] = CLIN
@@ -511,14 +511,14 @@ def add_row(setting, X_oof, X_hold, bcv, bte, ref_name, ref_oof, ref_hold, rbcv,
           f'CV {grows[-1]["diff_cv"]:+.3f} [{l1:+.3f},{h1:+.3f}]  '
           f'test {grows[-1]["diff_test"]:+.3f} [{l2:+.3f},{h2:+.3f}]')
 
-print('   -- retrait d\'un groupe a partir du modele complet (rnflt+clinical) --')
+print('   -- removal of one group from the full model (rnflt+clinical) --')
 for g in ('global', 'sectors', 'clock', 'clinical'):
     keep = [k for k in ('global', 'sectors', 'clock', 'clinical') if k != g]
     X = np.hstack([BLOCK[k] for k in keep])
     o, h, bc, bt = eval_lr(X)
     add_row(f'drop_{g}', o, h, bc, bt, 'full(31)', full_oof, full_hold,
             full_bcv, full_bte, X.shape[1])
-print('   -- ajout d\'un groupe a la baseline clinique (md+age+tds) --')
+print('   -- addition of one group to the clinical baseline (md+age+tds) --')
 for g in ('global', 'sectors', 'clock'):
     X = np.hstack([BLOCK['clinical'], BLOCK[g]])
     o, h, bc, bt = eval_lr(X)
@@ -528,9 +528,9 @@ for g in ('global', 'sectors', 'clock'):
 pd.DataFrame(grows).to_csv('results_group_ablation.csv', index=False)
 
 # ----------------------------------------------------------------------
-# H : correlations (Spearman) et VIF
+# H: correlations (Spearman) and VIF
 # ----------------------------------------------------------------------
-print('\n[H] Correlations (Spearman) et facteurs d\'inflation de variance (VIF)')
+print('\n[H] Correlations (Spearman) and variance inflation factors (VIF)')
 cdf = meta[CLIN_COLS]
 corr = cdf.corr(method='spearman')
 corr.to_csv('results_correlation.csv')
@@ -552,19 +552,19 @@ print(vt[vt.model != 'rnflt+clinical'].round(2).to_string(index=False))
 Z31 = SETS['rnflt+clinical']
 rank31 = int(np.linalg.matrix_rank(np.corrcoef(Z31, rowvar=False), tol=1e-8))
 n_hi = int((vt[vt.model == 'rnflt+clinical'].VIF > 10).sum())
-print(f'   rnflt+clinical : {Z31.shape[1]} variables, rang de la matrice de correlation = '
-      f'{rank31} ; {n_hi} variables avec VIF > 10')
+print(f'   rnflt+clinical: {Z31.shape[1]} variables, rank of the correlation matrix = '
+      f'{rank31}; {n_hi} variables with VIF > 10')
 if rank31 < Z31.shape[1]:
-    print('   -> matrice singuliere : les descripteurs sont des combinaisons lineaires '
-          'les uns des autres ; les VIF de ce modele ne sont pas interpretables '
-          '(valeurs affichees dans results_vif.csv a titre indicatif).')
-print('   Lecture : VIF eleve = coefficients individuels peu precis, '
-      'pas un modele invalide.')
+    print('   -> singular matrix: the descriptors are linear combinations '
+          'of one another; the VIFs of this model are not interpretable '
+          '(values shown in results_vif.csv for information only).')
+print('   Reading: a high VIF = imprecise individual coefficients, '
+      'not an invalid model.')
 
 # ----------------------------------------------------------------------
-# I : sensibilite - 25 descripteurs (sans le secteur temporal etroit T_mean/T_std)
+# I: sensitivity - 25 descriptors (without the narrow temporal sector T_mean/T_std)
 # ----------------------------------------------------------------------
-print('\n[I] Sensibilite : 25 descripteurs (retrait de T_mean, T_std = secteur 0-45 degres)')
+print('\n[I] Sensitivity: 25 descriptors (removal of T_mean, T_std = 0-45 degree sector)')
 drop_cols = [c for c in ('T_mean', 'T_std') if c in RCOLS]
 keep_idx = [i for i, c in enumerate(RCOLS) if c not in drop_cols]
 R25 = R[:, keep_idx]
@@ -591,7 +591,7 @@ for nm, X, ref27, refcl in (('rnflt25', R25, 'rnflt', 'md+age+tds'),
 pd.DataFrame(srows).to_csv('results_sensitivity25.csv', index=False)
 
 # ----------------------------------------------------------------------
-# J : tracabilite (reproductibilite)
+# J: traceability (reproducibility)
 # ----------------------------------------------------------------------
 with open('run_info.txt', 'w', encoding='utf-8') as fh:
     fh.write(f'date : {time.strftime("%Y-%m-%d %H:%M:%S")}\n')
@@ -600,20 +600,20 @@ with open('run_info.txt', 'w', encoding='utf-8') as fh:
     fh.write(f'numpy {np.__version__}  pandas {pd.__version__}  '
              f'scipy {scipy.__version__}  scikit-learn {sklearn.__version__}\n')
     fh.write(f'seed = {SEED}, folds = {N_SPLITS}, bootstrap IC = {N_BOOT} (percentile, '
-             f'memes tirages pour tous les modeles) ; p-values = {N_BOOT_P} tirages separes, '
-             f'split officiel : num <= {SPLIT_AT}\n')
+             f'same draws for all models); p-values = {N_BOOT_P} separate draws, '
+             f'official split: num <= {SPLIT_AT}\n')
     fh.write('LR : StandardScaler + LogisticRegression(L2, C=1, class_weight=balanced, max_iter=3000)\n')
     fh.write('GBM : n_estimators=200, learning_rate=0.05, max_depth=2, subsample=0.8\n')
     fh.write('RF : n_estimators=500, min_samples_leaf=5, class_weight=balanced_subsample\n')
     fh.write('SVM : RBF, C=1, gamma=scale, class_weight=balanced\n')
-    fh.write('LRcv : LR L2, C in {1e-4..1} choisi par CV interne 5 plis (AUC) dans chaque pli d\'entrainement\n')
-    fh.write('Aucune recherche d\'hyperparametres.\n')
+    fh.write('LRcv : LR L2, C in {1e-4..1} chosen by 5-fold inner CV (AUC) within each training fold\n')
+    fh.write('No hyperparameter search.\n')
 
 # ----------------------------------------------------------------------
-# SYNTHESE
+# SUMMARY
 # ----------------------------------------------------------------------
 L = '=' * 84
-print('\n' + L + '\nSYNTHESE (AUC CV ; partition officielle entre parentheses)\n' + L)
+print('\n' + L + '\nSUMMARY (CV AUC; official partition in parentheses)\n' + L)
 piv = res.pivot(index='representation', columns='model', values='AUC_cv')
 pt = res.pivot(index='representation', columns='model', values='AUC_test')
 def cell(m, r_):
@@ -621,7 +621,7 @@ def cell(m, r_):
     return f'{m}: {a:.3f} ({b:.3f})' if not np.isnan(a) else f'{m}: -'
 for r_ in piv.index:
     print(f'{r_:40}' + '   '.join(cell(m, r_) for m in piv.columns))
-print('\nFichiers : results_revision, results_paired_diff, results_six_labels, '
+print('\nFiles: results_revision, results_paired_diff, results_six_labels, '
       'results_oddsratios, results_timing, results_group_ablation, '
       'results_correlation, results_vif, results_sensitivity25, results_families (.csv), run_info.txt')
-print('Rappel : on rapporte les resultats tels quels, quel que soit leur sens.')
+print('Reminder: results are reported as they are, whatever their direction.')

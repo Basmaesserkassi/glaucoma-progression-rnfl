@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ETAPE 5 - Diagnostic de la regression logistique a penalisation choisie (LRcv)
-==============================================================================
-Question : pourquoi LRcv donne-t-il, pour md+age, une AUC (0.739) plus basse
-que LR a C fixe (0.788) ?
+STEP 5 - Diagnostic of the logistic regression with a chosen penalty (LRcv)
+===========================================================================
+Question: why does LRcv give, for md+age, a lower AUC (0.739) than LR with
+fixed C (0.788)?
 
-Ce script ne change AUCUN resultat existant. Il produit deux tableaux :
-  1. AUC (CV 5 plis, memes plis que 03_revision.py) de la LR pour chaque valeur
-     FIXE de C : c'est la "courbe de regularisation" de chaque representation.
-  2. Pour LRcv : la valeur de C choisie dans chacun des 5 plis externes.
+This script changes NO existing result. It produces two tables:
+  1. AUC (5-fold CV, same folds as 03_revision.py) of the LR for each FIXED
+     value of C: the "regularisation curve" of each representation.
+  2. For LRcv: the value of C chosen in each of the 5 outer folds.
 
-Usage (depuis le dossier qui contient metadata.csv) :
+Usage (from the folder that contains metadata.csv):
     python 05_lrcv_diagnostic.py > lrcv_diagnostic.txt 2>&1
-Sortie : results_lrcv_diagnostic.csv, results_lrcv_chosen_C.csv
+Output: results_lrcv_diagnostic.csv, results_lrcv_chosen_C.csv
 """
 import glob, os, warnings
 import numpy as np
@@ -26,8 +26,8 @@ from sklearn.model_selection import StratifiedKFold
 warnings.filterwarnings('ignore')
 
 TARGET, SEED, N_SPLITS = 'prog5', 42, 5
-C_GRID = [1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0]      # 10 : hors grille de LRcv, pour reference
-CV_GRID = [1e-4, 1e-3, 1e-2, 1e-1, 1.0]           # grille de LRcv (identique a 03_revision.py)
+C_GRID = [1e-4, 1e-3, 1e-2, 1e-1, 1.0, 10.0]      # 10: outside the LRcv grid, for reference
+CV_GRID = [1e-4, 1e-3, 1e-2, 1e-1, 1.0]           # LRcv grid (identical to 03_revision.py)
 
 meta = pd.read_csv('metadata.csv')
 y = meta[TARGET].values.astype(int)
@@ -57,7 +57,7 @@ def folds():
     return StratifiedKFold(n_splits=N_SPLITS, shuffle=True, random_state=SEED)
 
 rows, chosen = [], []
-print('AUC CV (OOF poolee) de la LR L2 a C FIXE, par representation\n')
+print('CV AUC (pooled OOF) of the L2 LR at FIXED C, by representation\n')
 print(f'{"representation":42s}' + ''.join(f'C={c:<8g}' for c in C_GRID))
 for rname, X in SETS.items():
     res = []
@@ -71,7 +71,7 @@ for rname, X in SETS.items():
         rows.append({'representation': rname, 'dim': X.shape[1], 'C': C, 'AUC_cv': a})
     print(f'{rname:42s}' + ''.join(f'{a:<10.3f}' for a in res))
 
-    # C choisi par LRcv dans chaque pli externe
+    # C chosen by LRcv in each outer fold
     cs = []
     for k, (tr, te) in enumerate(folds().split(X, y)):
         inner = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
@@ -82,8 +82,8 @@ for rname, X in SETS.items():
         c = float(m.steps[-1][1].C_[0])
         cs.append(c)
         chosen.append({'representation': rname, 'outer_fold': k + 1, 'C_chosen': c})
-    print(f'{"":42s}  C choisi par LRcv, plis 1-5 : {cs}')
+    print(f'{"":42s}  C chosen by LRcv, folds 1-5: {cs}')
 
 pd.DataFrame(rows).to_csv('results_lrcv_diagnostic.csv', index=False)
 pd.DataFrame(chosen).to_csv('results_lrcv_chosen_C.csv', index=False)
-print('\nFichiers : results_lrcv_diagnostic.csv, results_lrcv_chosen_C.csv')
+print('\nFiles: results_lrcv_diagnostic.csv, results_lrcv_chosen_C.csv')

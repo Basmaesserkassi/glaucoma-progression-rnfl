@@ -1,43 +1,43 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ETAPE 1/2 — Extraction des features Harvard-GDP
-================================================
-Charge les 500 patients labellises, masque les valeurs sentinelles,
-exclut les cartes degradees, et extrait deux familles de features :
+STEP 1/2 — Feature extraction for Harvard-GDP
+=============================================
+Loads the 500 labelled patients, masks the sentinel values,
+excludes degraded maps, and extracts two families of features:
 
-  A) REGIONALES  — statistiques par secteur RNFL (aucune dependance lourde)
-  B) PROFONDES   — encodeur gele (ResNet-50 / DINOv2) si torch est installe
+  A) REGIONAL — RNFL sector statistics (no heavy dependency)
+  B) DEEP     — frozen encoder (ResNet-50 / DINOv2) if torch is installed
 
-Usage :
+Usage:
     python 01_extract_features.py "path/to/RNFLT"
 
-Sortie :
-    features_regional.csv   toujours produit
-    features_deep_<nom>.npy  si torch disponible
-    metadata.csv             labels + attributs demographiques
+Output:
+    features_regional.csv   always produced
+    features_deep_<name>.npy  if torch is available
+    metadata.csv             labels + demographic attributes
 """
 import sys, os, glob
 import numpy as np
 import pandas as pd
 
 FOLDER = sys.argv[1] if len(sys.argv) > 1 else 'RNFLT'
-N_LABELLED = 500          # labels de progression definis pour data_0001..0500
-MAX_INVALID_PCT = 30.0    # seuil d'exclusion des cartes degradees
-TARGET = 'prog5'          # label retenu (seul viable par sous-groupe)
+N_LABELLED = 500          # progression labels defined for data_0001..0500
+MAX_INVALID_PCT = 30.0    # exclusion threshold for degraded maps
+TARGET = 'prog5'          # label retained (the only one viable per subgroup)
 
 # ----------------------------------------------------------------------
-# 1. CHARGEMENT
+# 1. LOADING
 # ----------------------------------------------------------------------
 files = sorted(glob.glob(os.path.join(FOLDER, '*.npz')))[:N_LABELLED]
 if not files:
-    sys.exit(f'Aucun .npz dans {FOLDER}')
-print(f'Fichiers labellises a traiter : {len(files)}\n')
+    sys.exit(f'No .npz file in {FOLDER}')
+print(f'Labelled files to process: {len(files)}\n')
 
 maps, meta = [], []
 for i, f in enumerate(files):
     if i % 100 == 0:
-        print(f'  chargement {i}/{len(files)}...')
+        print(f'  loading {i}/{len(files)}...')
     d = np.load(f, allow_pickle=True)
     a = d['rnflt'].astype(np.float32)
 
@@ -56,7 +56,7 @@ for i, f in enumerate(files):
     }
     for j, v in enumerate(d['progression']):
         row[f'prog{j}'] = int(v)
-    # tds : 52 points de champ visuel (utile comme baseline clinique)
+    # tds: 52 visual field points (useful as a clinical baseline)
     if 'tds' in d.files:
         row['tds_mean'] = float(np.nanmean(d['tds']))
         row['tds_min'] = float(np.nanmin(d['tds']))
@@ -66,38 +66,38 @@ for i, f in enumerate(files):
 
 meta = pd.DataFrame(meta)
 maps = np.stack(maps)
-print(f'\nCartes chargees : {maps.shape}')
+print(f'\nMaps loaded: {maps.shape}')
 
 # ----------------------------------------------------------------------
-# 2. EXCLUSION QUALITE
+# 2. QUALITY EXCLUSION
 # ----------------------------------------------------------------------
 keep = meta.pct_invalid <= MAX_INVALID_PCT
 n_excl = int((~keep).sum())
-print(f'\n[QUALITE] Seuil d\'exclusion : > {MAX_INVALID_PCT} % de pixels <= 0')
-print(f'          Cartes exclues ....... {n_excl}')
-print(f'          Cartes conservees .... {int(keep.sum())}')
+print(f'\n[QUALITY] Exclusion threshold: > {MAX_INVALID_PCT} % of pixels <= 0')
+print(f'          Maps excluded ........ {n_excl}')
+print(f'          Maps kept ............ {int(keep.sum())}')
 if n_excl:
-    print('          Fichiers exclus :',
+    print('          Files excluded:',
           list(meta.loc[~keep, 'file'])[:10],
           '...' if n_excl > 10 else '')
 
 meta = meta[keep].reset_index(drop=True)
 maps = maps[keep.values]
 
-print(f'\n[CIBLE] {TARGET} : {int(meta[TARGET].sum())} positifs / {len(meta)} '
+print(f'\n[TARGET] {TARGET}: {int(meta[TARGET].sum())} positives / {len(meta)} '
       f'({meta[TARGET].mean()*100:.1f} %)')
-print('\n[STRATES]')
+print('\n[STRATA]')
 for c in ('race', 'gender'):
     for k, v in meta[c].value_counts().items():
         pos = int(meta.loc[meta[c] == k, TARGET].sum())
-        print(f'   {c:8} {str(k):26} n={v:>4}  positifs={pos:>4}')
+        print(f'   {c:8} {str(k):26} n={v:>4}  positives={pos:>4}')
 
 # ----------------------------------------------------------------------
-# 3. PRETRAITEMENT : masquage de la sentinelle
+# 3. PREPROCESSING: masking of the sentinel value
 # ----------------------------------------------------------------------
-# Les valeurs <= 0 sont des artefacts de segmentation, pas des mesures.
-# On les remplace par la mediane des pixels VALIDES de la meme carte,
-# ce qui evite de creer un gradient artificiel aux bords.
+# Values <= 0 are segmentation artefacts, not measurements.
+# They are replaced by the median of the VALID pixels of the same map,
+# which avoids creating an artificial gradient at the edges.
 clean = maps.copy()
 for i in range(len(clean)):
     m = clean[i]
@@ -105,15 +105,15 @@ for i in range(len(clean)):
     if bad.any():
         m[bad] = np.median(m[~bad]) if (~bad).any() else 0.0
     clean[i] = m
-print(f'\n[PRETRAITEMENT] Sentinelles remplacees par la mediane intra-carte')
-print(f'                Plage apres nettoyage : '
+print(f'\n[PREPROCESSING] Sentinels replaced by the within-map median')
+print(f'                Range after cleaning: '
       f'{clean.min():.1f} - {clean.max():.1f} um')
 
 # ----------------------------------------------------------------------
-# 4A. FEATURES REGIONALES  (baseline clinique, sans dependance lourde)
+# 4A. REGIONAL FEATURES  (clinical baseline, no heavy dependency)
 # ----------------------------------------------------------------------
 def regional_features(m):
-    """Statistiques globales + 4 quadrants + 12 secteurs horaires."""
+    """Global statistics + 4 quadrants + 12 clock-hour sectors."""
     H, W = m.shape
     cy, cx = H / 2.0, W / 2.0
     yy, xx = np.mgrid[0:H, 0:W]
@@ -124,7 +124,7 @@ def regional_features(m):
     f = [m.mean(), m.std(), np.percentile(m, 10), np.percentile(m, 50),
          np.percentile(m, 90)]
 
-    # anneau peripapillaire : rayon 25 % a 60 % du demi-cote
+    # peripapillary ring: radius 25 % to 60 % of the half-side
     ring = (r > 0.25 * H / 2) & (r < 0.60 * H / 2)
 
     # 4 quadrants S / N / I / T
@@ -134,13 +134,13 @@ def regional_features(m):
     sel = ring & ((theta >= 315) | (theta < 45))
     f += [m[sel].mean(), m[sel].std()] if sel.any() else [0.0, 0.0]
 
-    # 12 secteurs horaires
+    # 12 clock-hour sectors
     for k in range(12):
         sel = ring & (theta >= k * 30) & (theta < (k + 1) * 30)
         f.append(m[sel].mean() if sel.any() else 0.0)
     return np.array(f, dtype=np.float32)
 
-print('\n[FEATURES A] Statistiques regionales...')
+print('\n[FEATURES A] Regional statistics...')
 Xr = np.stack([regional_features(m) for m in clean])
 cols = (['mean', 'std', 'p10', 'p50', 'p90']
         + [f'{q}_{s}' for q in ('S', 'N', 'I', 'T', 'T2') for s in ('mean', 'std')]
@@ -148,10 +148,10 @@ cols = (['mean', 'std', 'p10', 'p50', 'p90']
 pd.DataFrame(Xr, columns=cols).to_csv('features_regional.csv', index=False)
 print(f'             -> features_regional.csv  {Xr.shape}')
 
-meta.to_csv('metadata.csv', index=False)   # sauvegarde de securite
+meta.to_csv('metadata.csv', index=False)   # safety save
 
 # ----------------------------------------------------------------------
-# 4B. FEATURES PROFONDES  (encodeurs geles)
+# 4B. DEEP FEATURES  (frozen encoders)
 # ----------------------------------------------------------------------
 try:
     import torch
@@ -159,22 +159,23 @@ try:
     HAS_TORCH = True
 except ImportError:
     HAS_TORCH = False
-    print('\n[FEATURES B] torch absent — extraction profonde ignoree.')
-    print('             Pour l\'activer :  pip install torch torchvision timm')
+    print('\n[FEATURES B] torch not installed — deep extraction skipped.')
+    print('             To enable it:  pip install torch torchvision timm')
 
 if HAS_TORCH:
     torch.set_num_threads(os.cpu_count() or 4)
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
-    print(f'\n[FEATURES B] Encodeurs geles — device = {dev}')
+    print(f'\n[FEATURES B] Frozen encoders — device = {dev}')
 
-    # Deux normalisations, decidees A PRIORI :
-    #   'global'   (PRINCIPALE) : (x - mu) / sigma avec mu, sigma calcules sur
-    #              l'ensemble des cartes (aucun label utilise). Conserve le niveau
-    #              d'epaisseur absolu, qui porte l'information clinique.
-    #   'percarte' (SENSIBILITE) : standardisation carte par carte. Supprime le
-    #              niveau d'epaisseur ; l'encodeur ne voit que la forme.
+    # Two normalisations, decided A PRIORI:
+    #   'global'   (MAIN in this original script; superseded by the train-only
+    #              normalisation of scripts 11-12): (x - mu) / sigma with mu, sigma
+    #              computed on all maps (no label used). Keeps the absolute
+    #              thickness level, which carries the clinical information.
+    #   'percarte' (SENSITIVITY, 'per-map'): map-by-map standardisation. Removes the
+    #              thickness level; the encoder only sees the shape.
     G_MU, G_SD = float(clean.mean()), float(clean.std())
-    print(f'   normalisation globale : mu = {G_MU:.2f} um, sigma = {G_SD:.2f} um')
+    print(f'   global normalisation: mu = {G_MU:.2f} um, sigma = {G_SD:.2f} um')
 
     def to_tensor_batch(batch, mode):
         x = torch.from_numpy(batch).unsqueeze(1)              # N,1,H,W
@@ -194,20 +195,20 @@ if HAS_TORCH:
         MODELS['resnet50'] = timm.create_model('resnet50', pretrained=True,
                                                num_classes=0)
     except Exception as e:
-        print(f'   resnet50 indisponible : {e}')
+        print(f'   resnet50 unavailable: {e}')
     try:
         import timm
-        # img_size=224 : sans cela timm attend 518 px pour DINOv2 et plante
+        # img_size=224: without it timm expects 518 px for DINOv2 and fails
         MODELS['dinov2_vits14'] = timm.create_model(
             'vit_small_patch14_dinov2.lvd142m', pretrained=True, num_classes=0,
             img_size=224)
     except Exception as e:
-        print(f'   dinov2 indisponible : {e}')
+        print(f'   dinov2 unavailable: {e}')
 
     for name, model in MODELS.items():
         try:
             model.eval().to(dev)
-            with torch.no_grad():                     # test sur un lot factice
+            with torch.no_grad():                     # test on a dummy batch
                 model(torch.zeros(2, 3, 224, 224).to(dev))
             for mode in ('global', 'percarte'):
                 feats, BS = [], 16
@@ -224,8 +225,8 @@ if HAS_TORCH:
             print(f'   !! {name} : extraction impossible ({type(e).__name__}: {e})')
 
 # ----------------------------------------------------------------------
-# 5. METADONNEES
+# 5. METADATA
 # ----------------------------------------------------------------------
 meta.to_csv('metadata.csv', index=False)
-print(f'\n[SORTIE] metadata.csv  {meta.shape}')
-print('\nEtape 1 terminee. Lance maintenant :  python 02_benchmark.py')
+print(f'\n[OUTPUT] metadata.csv  {meta.shape}')
+print('\nStep 1 finished. Now run:  python 02_benchmark.py')

@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ETAPE 6 - Sonde lineaire des encodeurs : comparaison propre a la baseline clinique
+STEP 6 - Linear probe of the encoders: clean comparison with the clinical baseline
 =================================================================================
-Contexte. Le diagnostic 05 a montre que l'AUC de LR sur md+age est PLATE en C
-(0.786-0.788 pour C de 1e-4 a 10), alors que LRcv (C choisi pli par pli) donne
-0.739 en AUC poolee. La cause probable est un artefact de POOLAGE : quand le C
-change d'un pli a l'autre, les scores des plis n'ont pas la meme echelle, et
-l'AUC calculee sur les predictions poolees chute. Ce script le verifie et
-fournit une comparaison propre.
+Context. Diagnostic 05 showed that the AUC of LR on md+age is FLAT in C
+(0.786-0.788 for C from 1e-4 to 10), whereas LRcv (C chosen fold by fold) gives
+0.739 in pooled AUC. The probable cause is a POOLING artefact: when C changes
+from one fold to another, the fold scores are not on the same scale, and the
+AUC computed on the pooled predictions drops. This script checks this and
+provides a clean comparison.
 
-Il produit :
-  1. Pour LR (C=1), LRcv et LR (C fixe 1e-3 / 1e-2) : AUC POOLEE et MOYENNE DES
-     AUC PAR PLI (insensible a l'echelle des scores d'un pli a l'autre).
-  2. Differences d'AUC appariees (memes tirages bootstrap que 03_revision.py)
-     entre chaque sonde d'encodeur et la baseline clinique PRE-SPECIFIEE
-     (LR, C=1) : encodeur+clinique - md+age+tds ; encodeur seul - md+age.
-     Correction de Holm sur toute la famille.
-Aucun resultat existant n'est modifie.
+It produces:
+  1. For LR (C=1), LRcv and LR (fixed C 1e-3 / 1e-2): POOLED AUC and MEAN OF
+     THE PER-FOLD AUCs (insensitive to the score scale from one fold to another).
+  2. Paired AUC differences (same bootstrap draws as 03_revision.py)
+     between each encoder probe and the PRE-SPECIFIED clinical baseline
+     (LR, C=1): encoder+clinical - md+age+tds; encoder alone - md+age.
+     Holm correction over the whole family.
+No existing result is modified.
 
-Usage (dossier contenant metadata.csv, features_regional.csv, features_deep_*.npy) :
+Usage (folder containing metadata.csv, features_regional.csv, features_deep_*.npy):
     python 06_tuned_probe.py > tuned_probe_output.txt 2>&1
-Sortie : results_tuned_probe_auc.csv, results_tuned_probe_diff.csv
+Output: results_tuned_probe_auc.csv, results_tuned_probe_diff.csv
 """
 import glob, os, warnings
 import numpy as np
@@ -70,7 +70,7 @@ def fast_auc(yt, s):
     r = rankdata(s); n1 = yt.sum(); n0 = len(yt) - n1
     return (r[yt == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)
 
-# memes tirages bootstrap que 03_revision.py (CV d'abord, puis test)
+# same bootstrap draws as 03_revision.py (CV first, then test)
 rng = np.random.default_rng(SEED)
 IDX_CV = rng.integers(0, n, size=(N_BOOT, n))
 n_te = int(is_test.sum())
@@ -108,13 +108,13 @@ def run(make, X):
     return oof, hold, np.array(fold_auc)
 
 PRED, rows = {}, []
-print('AUC poolee vs moyenne des AUC par pli (CV 5 plis)\n')
-print(f'{"representation":40s}{"modele":11s}{"poolee":>8s}{"moy.plis":>10s}{"ecart":>8s}{"test":>8s}')
+print('Pooled AUC vs mean of the per-fold AUCs (5-fold CV)\n')
+print(f'{"representation":40s}{"model":11s}{"pooled":>8s}{"fold mean":>10s}{"gap":>8s}{"test":>8s}')
 need = ['md+age', 'md+age+tds', 'rnflt+clinical'] + DEEP
 for rname in need:
     X = SETS[rname]
     for vname, make in VARIANTS.items():
-        # LR_C1 sur md+age et md+age+tds = baselines ; C fixes 1e-3/1e-2 utiles surtout aux encodeurs
+        # LR_C1 on md+age and md+age+tds = baselines; fixed C 1e-3/1e-2 are mainly useful for the encoders
         if vname in ('LR_C0.001', 'LR_C0.01') and not rname.startswith('deep_'):
             continue
         oof, hold, fa = run(make, X)
@@ -127,8 +127,8 @@ for rname in need:
         print(f'{rname:40s}{vname:11s}{a_p:8.3f}{a_m:10.3f}{a_p - a_m:+8.3f}{a_t:8.3f}')
 pd.DataFrame(rows).to_csv('results_tuned_probe_auc.csv', index=False)
 
-# ----- differences appariees vs baselines PRE-SPECIFIEES (LR, C=1)
-print('\nDifferences appariees : sonde d\'encodeur - baseline clinique pre-specifiee (LR, C=1)')
+# ----- paired differences vs PRE-SPECIFIED baselines (LR, C=1)
+print('\nPaired differences: encoder probe - pre-specified clinical baseline (LR, C=1)')
 BOOT = {}
 def bt(key, which):
     k = (key, which)
@@ -155,9 +155,9 @@ D['p_holm'] = holm(D['p_boot'].values)
 D['CI_excludes_0'] = (D['lo'] > 0) | (D['hi'] < 0)
 D['significant_holm'] = D['p_holm'] < 0.05
 D.to_csv('results_tuned_probe_diff.csv', index=False)
-print(f'Famille : {len(D)} comparaisons ; IC excluant 0 : {int(D.CI_excludes_0.sum())} ; '
-      f'significatives apres Holm : {int(D.significant_holm.sum())}')
+print(f'Family: {len(D)} comparisons; CI excluding 0: {int(D.CI_excludes_0.sum())}; '
+      f'significant after Holm: {int(D.significant_holm.sum())}')
 for _, r in D.iterrows():
     print(f'  {r.representation:38s}{r.model:11s}[{r.protocol:4s}] {r.diff_AUC:+.3f} '
           f'[{r.lo:+.3f},{r.hi:+.3f}]  p={r.p_boot:.3f}  p_holm={r.p_holm:.3f}')
-print('\nFichiers : results_tuned_probe_auc.csv, results_tuned_probe_diff.csv')
+print('\nFiles: results_tuned_probe_auc.csv, results_tuned_probe_diff.csv')

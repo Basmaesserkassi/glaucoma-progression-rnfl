@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Chronometrage de la chaine COMPLETE pour un patient (reviewer 1, point 4)
-=========================================================================
-Mesure, sur CPU, chaque etape entre le fichier .npz et la probabilite :
+Timing of the COMPLETE pipeline for one patient (reviewer 1, point 4)
+=====================================================================
+Measures, on CPU, each step between the .npz file and the probability:
 
-  1. chargement du fichier .npz
-  2. pretraitement de la carte RNFLT (remplacement des sentinelles <= 0)
-  3. extraction des 27 descripteurs regionaux (+ md, age, tds_mean, tds_min)
-  4. prediction de la regression logistique (rnflt + clinique, 31 variables)
+  1. loading of the .npz file
+  2. preprocessing of the RNFLT map (replacement of sentinels <= 0)
+  3. extraction of the 27 regional descriptors (+ md, age, tds_mean, tds_min)
+  4. prediction of the logistic regression (rnflt + clinical, 31 variables)
   TOTAL = 1 + 2 + 3 + 4
 
-Protocole : un patient a la fois (batch = 1), un passage d'echauffement non
-chronometre, puis 3 passes chronometrees sur les N premiers patients retenus.
-Le cache disque est donc chaud (lecture "typique" apres premiere ouverture).
+Protocol: one patient at a time (batch = 1), one untimed warm-up pass, then
+3 timed passes over the first N retained patients. The disk cache is
+therefore warm ("typical" read after the first opening).
 
-Verification : les descripteurs recalcules ici doivent etre identiques a ceux
-de features_regional.csv (ecart maximal affiche).
+Check: the descriptors recomputed here must be identical to those in
+features_regional.csv (maximum difference printed).
 
-Usage (depuis le dossier qui contient metadata.csv et features_regional.csv) :
+Usage (from the folder that contains metadata.csv and features_regional.csv):
     python 04_time_extraction.py .
-(le "." designe le dossier contenant les data_XXXX.npz ; sinon donner son chemin)
+(the "." is the folder containing the data_XXXX.npz files; otherwise give its path)
 
-Sortie : results_timing_pipeline.csv
+Output: results_timing_pipeline.csv
 """
 import sys, os, glob, time, platform
 import numpy as np
@@ -45,11 +45,11 @@ for fn in meta.file.tolist():
     if len(files) == N_FILES:
         break
 if not files:
-    sys.exit(f'Aucun fichier .npz de metadata.csv trouve dans {FOLDER}')
-print(f'Fichiers chronometres : {len(files)}   passes : {N_PASSES}')
+    sys.exit(f'No .npz file listed in metadata.csv found in {FOLDER}')
+print(f'Files timed: {len(files)}   passes: {N_PASSES}')
 
 # ----------------------------------------------------------------------
-# Memes fonctions que 01_extract_features.py
+# Same functions as 01_extract_features.py
 # ----------------------------------------------------------------------
 def preprocess(a):
     a = a.astype(np.float32)
@@ -90,7 +90,7 @@ def clinical(md, age, tds):
     return [md, age, float(np.nanmean(tds)), float(np.nanmin(tds))]
 
 # ----------------------------------------------------------------------
-# Modele : LR rnflt + clinique, entraine sur les 493 patients
+# Model: LR rnflt + clinical, trained on the 493 patients
 # ----------------------------------------------------------------------
 Xfull = np.hstack([Rdf.values, meta[['md', 'age', 'tds_mean', 'tds_min']].values])
 clf = make_pipeline(StandardScaler(),
@@ -98,7 +98,7 @@ clf = make_pipeline(StandardScaler(),
 clf.fit(Xfull, meta.prog5.values)
 
 # ----------------------------------------------------------------------
-# Verification d'equivalence avec features_regional.csv
+# Equivalence check against features_regional.csv
 # ----------------------------------------------------------------------
 maxdiff = 0.0
 for p, fn in files[:20]:
@@ -106,12 +106,12 @@ for p, fn in files[:20]:
     f = regional_features(preprocess(a))
     ref = Rdf.values[meta.index[meta.file == fn][0]]
     maxdiff = max(maxdiff, float(np.max(np.abs(f - ref))))
-print(f'Ecart maximal descripteurs recalcules vs features_regional.csv : {maxdiff:.2e}')
+print(f'Maximum difference, recomputed descriptors vs features_regional.csv: {maxdiff:.2e}')
 if maxdiff > 1e-3:
-    print('   !! Les descripteurs different de ceux du benchmark : verifier avant usage.')
+    print('   !! The descriptors differ from those of the benchmark: check before use.')
 
 # ----------------------------------------------------------------------
-# Chronometrage
+# Timing
 # ----------------------------------------------------------------------
 def one_pass(record):
     for p, _ in files:
@@ -132,7 +132,7 @@ def one_pass(record):
             record['4_LR_predict'].append(t4 - t3)
             record['TOTAL'].append(t4 - t0)
 
-one_pass(None)                      # echauffement, non chronometre
+one_pass(None)                      # warm-up, not timed
 rec = {k: [] for k in ('1_load_npz', '2_preprocess', '3_features_27+clinical',
                        '4_LR_predict', 'TOTAL')}
 for _ in range(N_PASSES):
@@ -140,7 +140,7 @@ for _ in range(N_PASSES):
 
 rows = []
 print('\n' + '-' * 70)
-print(f'{"Etape":28}{"mediane (ms)":>14}{"moyenne":>10}{"ecart-type":>12}{"p95":>9}')
+print(f'{"Step":28}{"median (ms)":>14}{"mean":>10}{"std":>12}{"p95":>9}')
 print('-' * 70)
 for k, v in rec.items():
     v = np.array(v) * 1e3
@@ -150,7 +150,7 @@ for k, v in rec.items():
           f'{np.percentile(v, 95):>9.3f}')
 print('-' * 70)
 pd.DataFrame(rows).to_csv('results_timing_pipeline.csv', index=False)
-print(f'\nMateriel : {platform.processor()} | cpu_count = {os.cpu_count()} | '
+print(f'\nHardware: {platform.processor()} | cpu_count = {os.cpu_count()} | '
       f'python {sys.version.split()[0]} | {platform.platform()}')
-print('Note : le nom exact du processeur et la RAM sont a recuperer avec PowerShell.')
-print('Fichier -> results_timing_pipeline.csv')
+print('Note: the exact processor name and the RAM must be retrieved with PowerShell.')
+print('File -> results_timing_pipeline.csv')

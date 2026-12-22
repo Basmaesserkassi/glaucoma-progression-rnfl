@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ETAPE 8 (v5) - Generateur des tableaux du manuscrit (JIIM, revision)
+STEP 8 (v5) - Generator of the manuscript tables (JIIM, revision)
 ================================================================
-Lit les CSV produits par 03_revision.py, 04 a 06, 09 a 14 et
-metadata.csv ; ecrit TOUS les chiffres des tableaux sans aucune saisie manuelle.
+Reads the CSV files produced by 03_revision.py (version 3.3), 04 to 06,
+09 to 14 and metadata.csv; writes ALL the numbers of the tables with no
+manual entry.
 
-Sorties :
-  Tables_revision.docx          tableaux prets a coller dans le manuscrit
-  Tables_revision.md            meme contenu en Markdown
-  tables/*.csv                  un CSV par tableau
-  analysis_manifest.json        parametres, versions, empreintes des fichiers sources
+Outputs:
+  Tables_revision.docx          tables ready to paste into the manuscript
+  Tables_revision.md            same content in Markdown
+  tables/*.csv                  one CSV per table
+  analysis_manifest.json        parameters, versions, fingerprints of the source files
 
-Usage (dossier contenant metadata.csv et results_*.csv) :
+Usage (folder containing metadata.csv and results_*.csv):
     python 08_make_tables.py > make_tables_output.txt 2>&1
-Les fichiers absents sont signales et ignores (aucune valeur n'est inventee).
+Missing files are reported and skipped (no value is invented).
 """
 import glob, hashlib, json, os, re, sys, time
 import numpy as np
@@ -23,49 +24,52 @@ import pandas as pd
 def have(f): return os.path.exists(f)
 def need(f):
     if not have(f):
-        sys.exit(f'ERREUR : fichier indispensable manquant : {f}')
+        sys.exit(f'ERROR: required file missing: {f}')
 
 # ----------------------------------------------------------------------
-# 0. Controles d'integrite (arret en cas d'incoherence)
+# 0. Integrity checks (stop in case of inconsistency)
 # ----------------------------------------------------------------------
 need('metadata.csv'); need('results_revision.csv'); need('results_paired_diff.csv')
 meta = pd.read_csv('metadata.csv')
 y = meta['prog5'].values
 num = meta.file.str.extract(r'(\d+)').astype(int)[0].values
 train_ids = set(meta.file[num <= 300]); test_ids = set(meta.file[num > 300])
-assert len(train_ids & test_ids) == 0, 'patients communs train/test'
-assert len(train_ids | test_ids) == len(meta) == meta.file.nunique(), 'identifiants incoherents'
-assert set(np.unique(y)).issubset({0, 1}), 'cible non binaire'
+assert len(train_ids & test_ids) == 0, 'patients shared between train and test'
+assert len(train_ids | test_ids) == len(meta) == meta.file.nunique(), 'inconsistent identifiers'
+assert set(np.unique(y)).issubset({0, 1}), 'non-binary target'
 res = pd.read_csv('results_revision.csv')
 pdiff = pd.read_csv('results_paired_diff.csv')
 anchor = res[(res.model == 'LR') & (res.representation == 'md+age')].iloc[0]
 assert abs(anchor.AUC_cv - 0.788) < 0.0015 and abs(anchor.AUC_test - 0.801) < 0.0015, \
-    'ancrage md+age non reproduit (0.788 / 0.801)'
-print(f'CONTROLES OK : {len(meta)} patients, {len(train_ids)} train / {len(test_ids)} test, '
-      f'ancrage md+age = {anchor.AUC_cv:.3f} / {anchor.AUC_test:.3f}')
+    'md+age anchor not reproduced (0.788 / 0.801)'
+print(f'CHECKS OK: {len(meta)} patients, {len(train_ids)} train / {len(test_ids)} test, '
+      f'md+age anchor = {anchor.AUC_cv:.3f} / {anchor.AUC_test:.3f}')
 
 os.makedirs('tables', exist_ok=True)
-TABLES = []          # (id, titre, DataFrame, note)
+TABLES = []          # (id, title, DataFrame, note)
+
+def _key(t): return int(t[0][1:])
+
 
 def add(tid, title, df, note=''):
     df = df.copy()
     df.to_csv(f'tables/{tid}.csv', index=False, encoding='utf-8-sig')
     TABLES.append((tid, title, df, note))
-    print(f'   {tid:4} {title}  ({len(df)} lignes)')
+    print(f'   {tid:4} {title}  ({len(df)} rows)')
 
 def f3(v): return '' if pd.isna(v) else f'{v:.3f}'
 def fs(v): return '' if pd.isna(v) else f'{v:+.3f}'
 def auc_ci(a, lo, hi): return f'{a:.3f} [{lo:.3f}–{hi:.3f}]'
-def _z(v): return 0.0 if abs(v) < 0.0005 else v      # evite l'affichage '-0.000'
+def _z(v): return 0.0 if abs(v) < 0.0005 else v      # avoids displaying '-0.000'
 def diff_ci(d, lo, hi): return f'{_z(d):+.3f} [{_z(lo):+.3f}, {_z(hi):+.3f}]'
 def pfmt(p):
     if pd.isna(p): return ''
     return '<0.001' if p < 0.001 else f'{p:.3f}'
 
 # ----------------------------------------------------------------------
-# T1 : cohorte
+# S18 (T1): cohort
 # ----------------------------------------------------------------------
-print('\nTableaux :')
+print('\nTables:')
 def desc(d):
     rows = [('Patients, n', f'{len(d)}'),
             ('Age, years (mean ± SD)', f'{d.age.mean():.1f} ± {d.age.std():.1f}'),
@@ -76,13 +80,13 @@ def desc(d):
         rows.append((f'{c}, positives, n (%)', f'{int(d[c].sum())} ({d[c].mean()*100:.1f}%)'))
     return rows
 a, b, c = desc(meta), desc(meta[num <= 300]), desc(meta[num > 300])
-add('T1', 'Characteristics of the analysed cohort',
+add('S18', 'Characteristics of the analysed cohort',
     pd.DataFrame({'Variable': [r[0] for r in a], 'Cohort': [r[1] for r in a],
                   'Training': [r[1] for r in b], 'Official test': [r[1] for r in c]}),
     'prog5 = progression.td_pointwise_no_p_cut (main target). Counts for the six definitions refer to the whole cohort.')
 
 # ----------------------------------------------------------------------
-# T2 : performances
+# S19 (T2): performance
 # ----------------------------------------------------------------------
 REPS = ['age', 'md', 'md+age', 'md+age+tds', 'rnflt', 'rnflt+md+age', 'rnflt+clinical']
 if 'rnflt+age' in res.representation.values:
@@ -98,12 +102,12 @@ for r in REPS:
             row[f'{m} CV'] = auc_ci(q.AUC_cv, q.AUC_cv_lo, q.AUC_cv_hi)
             row[f'{m} test'] = auc_ci(q.AUC_test, q.AUC_test_lo, q.AUC_test_hi)
     rows.append(row)
-add('T2', 'AUC (95% bootstrap CI) by representation and model', pd.DataFrame(rows),
+add('S19', 'AUC (95% bootstrap CI) by representation and model', pd.DataFrame(rows),
     'CV: pooled out-of-fold predictions, stratified 5-fold (seed 42). Test: official partition. '
     'CI: percentile bootstrap, 2000 resamples, identical resamples for all models.')
 
 # ----------------------------------------------------------------------
-# T3 : differences appariees
+# S20 (T3): paired differences
 # ----------------------------------------------------------------------
 pcol = 'p_boot'
 def paired_table(df):
@@ -117,8 +121,8 @@ lr = pdiff[(pdiff.model == 'LR') & (~pdiff.family.str.startswith('deep'))]
 primary = pdiff[pdiff.primary]
 assert len(primary) == 1
 pr = primary.iloc[0]
-print(f'   comparaison principale : {pr.A} - {pr.B} (LR, CV) = {pr.diff_AUC:+.3f} [{pr.lo:+.3f}, {pr.hi:+.3f}]')
-add('T3', 'Paired AUC differences, logistic regression', paired_table(lr),
+print(f'   main comparison: {pr.A} - {pr.B} (LR, CV) = {pr.diff_AUC:+.3f} [{pr.lo:+.3f}, {pr.hi:+.3f}]')
+add('S20', 'Paired AUC differences, logistic regression', paired_table(lr),
     'Same patients, folds and bootstrap resamples for both models. Holm correction applied within each family. '
     'Primary comparison: rnflt+clinical − md+age+tds (LR, CV). The absence of a detectable difference '
     'does not demonstrate equivalence.')
@@ -126,7 +130,7 @@ oth = pdiff[(pdiff.model.isin(['GBM', 'RF', 'SVM'])) & (pdiff.family != 'clinica
 add('S1', 'Paired AUC differences, non-linear models (GBM, RF, SVM-RBF)', paired_table(oth))
 
 # ----------------------------------------------------------------------
-# T4 : six definitions
+# S21 (T4): six definitions
 # ----------------------------------------------------------------------
 if have('results_six_labels.csv'):
     s6 = pd.read_csv('results_six_labels.csv')
@@ -138,20 +142,20 @@ if have('results_six_labels.csv'):
                      'AUC rnflt+clinical': auc_ci(r['AUC_rnflt+clinical'], r['AUC_rnflt+clinical_lo'], r['AUC_rnflt+clinical_hi']),
                      'Difference [95% CI]': diff_ci(r['diff_rnflt+clin_minus_md+age+tds'], r.diff_lo, r.diff_hi),
                      'CI width / prog5': f'x{r.width_ratio_vs_prog5:.1f}'})
-    add('T4', 'Six progression definitions (LR, cross-validation): exploratory analyses', pd.DataFrame(rows),
+    add('S21', 'Six progression definitions (LR, cross-validation): exploratory analyses', pd.DataFrame(rows),
         'Differences = rnflt+clinical − md+age+tds. Counts for the whole cohort (n = %d). '
         'prog3 and prog4 (10 and 13 positives) are not interpretable.' % len(meta))
 else:
     print('   [absent] results_six_labels.csv')
 
 # ----------------------------------------------------------------------
-# T5 : odds ratios (md+age)
+# S22 (T5): odds ratios (md+age)
 # ----------------------------------------------------------------------
 if have('results_oddsratios.csv'):
     orr = pd.read_csv('results_oddsratios.csv')
     q = orr[orr.model == 'md+age']
     sd = {'md': meta.md.std(), 'age': meta.age.std()}
-    add('T5', 'Odds ratios per standard deviation, md+age model (L2 logistic regression, C = 1, balanced classes)',
+    add('S22', 'Odds ratios per standard deviation, md+age model (L2 logistic regression, C = 1, balanced classes)',
         pd.DataFrame({'Variable': q.feature,
                       'SD in cohort': [f'{sd[f]:.2f} ' + ('dB' if f == 'md' else 'years') for f in q.feature],
                       'OR per +1 SD [95% CI]': [f'{o:.2f} [{l:.2f}–{h:.2f}]' for o, l, h in zip(q.OR_per_SD, q.OR_lo, q.OR_hi)]}),
@@ -159,7 +163,7 @@ if have('results_oddsratios.csv'):
         'ORs of the 4- and 31-variable models are not reported (collinearity).')
 
 # ----------------------------------------------------------------------
-# S2 : encodeurs
+# S2: encoders
 # ----------------------------------------------------------------------
 VARIANT_LABEL = {'trainonly': 'Train-only (main)', 'percarte': 'Per-map (sensitivity)', 'global': 'Global, all maps (secondary)'}
 VARIANT_ORDER = ['trainonly', 'percarte', 'global']
@@ -178,7 +182,7 @@ def sort_variant(df):
     return d.sort_values(['_v', '_e'], kind='stable').drop(columns=['_v', '_e'])
 if have('results_deep_trainonly.csv'):
     dt = pd.read_csv('results_deep_trainonly.csv')
-    assert set(dt.variant) == set(VARIANT_ORDER), 'variantes inattendues dans results_deep_trainonly.csv'
+    assert set(dt.variant) == set(VARIANT_ORDER), 'unexpected variants in results_deep_trainonly.csv'
     dt = sort_variant(dt)
     rows = []
     for _, q in dt.iterrows():
@@ -196,7 +200,7 @@ if have('results_deep_trainonly.csv'):
         'The train-only variant was added in response to review. LRcv is exploratory: the pooled AUC is biased downwards when C varies '
         'across folds (see S3).')
 else:
-    print('   [absent] results_deep_trainonly.csv (executer 11_ et 12_)')
+    print('   [absent] results_deep_trainonly.csv (run 11_ and 12_)')
 if have('results_tuned_probe_auc.csv'):
     t = pd.read_csv('results_tuned_probe_auc.csv')
     add('S3', 'Encoder probes: pooled AUC and mean of per-fold AUCs',
@@ -224,10 +228,10 @@ if have('results_deep_trainonly_diff.csv'):
         deep_diff_table(q11, True),
         'Family of 8 comparisons per normalisation (two encoders, with or without clinical variables, two protocols); Holm correction '
         'within each normalisation. Encoder alone is compared with md+age and encoder + clinical variables with md+age+tds.')
-    print(f"   S11 : {int(q11.significant_holm.sum())} / {len(q11)} comparaisons significatives apres Holm "
-          f"(train-only : {int(q11[q11.variant == 'trainonly'].significant_holm.sum())} / 8)")
+    print(f"   S11: {int(q11.significant_holm.sum())} / {len(q11)} comparisons significant after Holm "
+          f"(train-only: {int(q11[q11.variant == 'trainonly'].significant_holm.sum())} / 8)")
 else:
-    print('   [absent] results_deep_trainonly_diff.csv (executer 12_)')
+    print('   [absent] results_deep_trainonly_diff.csv (run 12_)')
 if have('results_deep_variant_contrast.csv'):
     vc = pd.read_csv('results_deep_variant_contrast.csv')
     vc['_e'] = vc.encoder.map({k: i for i, k in enumerate(ENC_ORDER)})
@@ -244,7 +248,7 @@ else:
     print('   [absent] results_deep_variant_contrast.csv')
 
 # ----------------------------------------------------------------------
-# S5 : complexite
+# S5: complexity
 # ----------------------------------------------------------------------
 if have('results_timing.csv'):
     t = pd.read_csv('results_timing.csv')
@@ -266,7 +270,7 @@ if have('results_timing_pipeline.csv'):
         'Excludes OCT acquisition and segmentation.')
 
 # ----------------------------------------------------------------------
-# S7 : ablation + sensibilite
+# S7: ablation + sensitivity
 # ----------------------------------------------------------------------
 if have('results_group_ablation.csv'):
     t = pd.read_csv('results_group_ablation.csv')
@@ -314,11 +318,11 @@ if have('results_families.csv'):
         'p-values: paired percentile bootstrap, 20,000 resamples (smallest attainable p = 0.0001); CIs: 2,000 resamples.')
 
 # ----------------------------------------------------------------------
-# Ecriture : Markdown + Word
+# Writing: Markdown + Word
 # ----------------------------------------------------------------------
 
 # ----------------------------------------------------------------------
-# S12 / S13 : robustesse (09_robustness.py)
+# S12 / S13: robustness (09_robustness.py)
 # ----------------------------------------------------------------------
 if have('results_repeated_cv_summary.csv'):
     t = pd.read_csv('results_repeated_cv_summary.csv')
@@ -330,7 +334,7 @@ if have('results_repeated_cv_summary.csv'):
                       'Repeats > 0, n/20': d.n_positive_of_20.map(lambda v: f'{int(v)}')}),
         'Same models and fixed hyperparameters as the main analysis; 20 additional random splits (seeds 1000–1019). '
         'The SD reflects split-to-split variability on the same 493 patients; it is not a confidence interval and does not '
-        'capture sampling uncertainty (see the bootstrap CIs in T3 and S1).')
+        'capture sampling uncertainty (see the bootstrap CIs in S20 and S1).')
 if have('results_precision.csv'):
     t = pd.read_csv('results_precision.csv')
     mcols = [c for c in t.columns if c.startswith('CI inside')]
@@ -348,7 +352,7 @@ if have('results_precision.csv'):
 
 
 # ----------------------------------------------------------------------
-# S14 : methode d'agregation de la CV (10_aggregation_check.py)
+# S14: CV aggregation method (10_aggregation_check.py)
 # ----------------------------------------------------------------------
 if have('results_aggregation_summary.csv') and have('results_aggregation_boot.csv'):
     t = pd.read_csv('results_aggregation_summary.csv')
@@ -371,7 +375,7 @@ if have('results_aggregation_summary.csv') and have('results_aggregation_boot.cs
         'difference resample patients within each fold (2,000 resamples). The 20 splits use seeds 1000–1019.')
 
 # ----------------------------------------------------------------------
-# S16 / S17 : metriques secondaires (13_threshold_metrics.py, 14_precision_at_k.py)
+# S16 / S17: secondary metrics (13_threshold_metrics.py, 14_precision_at_k.py)
 # ----------------------------------------------------------------------
 MET_LABEL = {'AUROC': 'AUROC', 'AUPRC': 'AUPRC', 'MCC': 'MCC', 'bal_acc': 'Balanced accuracy'}
 RULE_LABEL = {'score': '—', 'topk_prev': 'Prevalence rule', 'thr0.5': 'Probability ≥ 0.5'}
@@ -405,13 +409,13 @@ if have('results_threshold_metrics.csv') and have('results_threshold_metrics_dif
     n_ex = int(p_ex.sum()); n_cv = int(p_ex[(sel.protocol[sel.comparison == 'rnflt+clinical - md+age+tds'] == 'cv').values].sum())
     n_all = len(p_ex)
     only_thr = bool(prim[p_ex.values].rule.eq('topk_prev').all()) if n_ex else True
-    print(f'   S16 : comparaison primaire, {n_ex} / {n_all} IC excluent 0 ({n_cv} en CV, {n_ex - n_cv} en test) ; '
-          f'tous sous la regle prevalence : {only_thr}')
+    print(f'   S16: primary comparison, {n_ex} / {n_all} CIs exclude 0 ({n_cv} in CV, {n_ex - n_cv} in test); '
+          f'all under the prevalence rule: {only_thr}')
     if (n_all, n_ex, n_cv, only_thr) != (36, 8, 6, True):
-        print('   ATTENTION : le texte du manuscrit annonce 8 IC sur 36 (6 en CV, 2 en test, tous sous la regle prevalence) ; '
-              'mettre le texte a jour.')
+        print('   WARNING: the manuscript text reports 8 CIs out of 36 (6 in CV, 2 in test, all under the prevalence rule); '
+              'update the text.')
 else:
-    print('   [absent] results_threshold_metrics*.csv (executer 13_)')
+    print('   [absent] results_threshold_metrics*.csv (run 13_)')
 if have('results_precision_at_k.csv'):
     pk = pd.read_csv('results_precision_at_k.csv')
     add('S17', 'Precision among the k highest-scoring patients (LR): RNFL descriptors + clinical variables versus clinical variables only',
@@ -426,13 +430,14 @@ if have('results_precision_at_k.csv'):
         'multiplicity correction. Figure S1 shows the same values.')
     n_cv_ex = int(((pk.protocol == 'cv') & ((pk.ci_lo > 0) | (pk.ci_hi < 0))).sum())
     n_te_ex = int(((pk.protocol == 'test') & ((pk.ci_lo > 0) | (pk.ci_hi < 0))).sum())
-    print(f'   S17 : IC excluant 0 : CV {n_cv_ex} / 8, test {n_te_ex} / 8')
+    print(f'   S17: CIs excluding 0: CV {n_cv_ex} / 8, test {n_te_ex} / 8')
     if (n_cv_ex, n_te_ex) != (1, 0):
-        print('   ATTENTION : le texte annonce 1 IC sur 8 excluant 0 en CV et aucun en test ; mettre le texte a jour.')
+        print('   WARNING: the text reports 1 CI out of 8 excluding 0 in CV and none in test; update the text.')
 else:
-    print('   [absent] results_precision_at_k.csv (executer 14_)')
+    print('   [absent] results_precision_at_k.csv (run 14_)')
 
 with open('Tables_revision.md', 'w', encoding='utf-8') as fh:
+    TABLES.sort(key=_key)
     for tid, title, df, note in TABLES:
         fh.write(f'### {tid}. {title}\n\n')
         fh.write('| ' + ' | '.join(df.columns) + ' |\n|' + '---|' * len(df.columns) + '\n')
@@ -477,12 +482,12 @@ try:
                                   'dotted line = prevalence. Same values as Table S17.')
             for run in p.runs: run.font.size = Pt(8); run.font.italic = True
     doc.save('Tables_revision.docx')
-    print('\nTables_revision.docx ecrit')
+    print('\nTables_revision.docx written')
 except ImportError:
-    print('\n[python-docx absent] Tables_revision.docx non genere (pip install python-docx) ; .md et .csv ecrits')
+    print('\n[python-docx missing] Tables_revision.docx not generated (pip install python-docx); .md and .csv written')
 
 # ----------------------------------------------------------------------
-# Manifeste d'analyse (tracabilite)
+# Analysis manifest (traceability)
 # ----------------------------------------------------------------------
 def sha(f):
     h = hashlib.sha256()
@@ -503,26 +508,26 @@ EXPECTED = ['results_revision.csv', 'results_paired_diff.csv', 'results_six_labe
             'results_deep_trainonly.csv', 'results_deep_trainonly_diff.csv', 'results_deep_variant_contrast.csv',
             'deep_trainonly_constants.csv', 'deep_trainonly_folds.csv', 'results_threshold_metrics.csv',
             'results_threshold_metrics_diff.csv', 'results_precision_at_k.csv', 'precision_at_k.png']
-# scripts de l'analyse : 01-02 (extraction, plis), 03_revision v3.3, 04-09, 10-14, et CE generateur de tables.
-# Les versions remplacees (03_revision.py = v3.2, anciens 08_make_tables*.py) sont exclues du manifeste.
+# analysis scripts: 01-02 (extraction, folds), 03_revision (v3.3), 04-09, 10-14, and THIS table generator.
+# Superseded versions (any older 08_make_tables*.py) are excluded from the manifest.
 _RUNNING = os.path.basename(__file__)
 _all = (glob.glob('0[1-2]_*.py') + glob.glob('03_revision*.py') + glob.glob('0[4-9]_*.py') + glob.glob('1[0-4]_*.py'))
-_superseded = sorted(f for f in _all if f == '03_revision.py' or (f.startswith('08_make_tables') and f != _RUNNING))
+_superseded = sorted(f for f in _all if f.startswith('08_make_tables') and f != _RUNNING)
 if _superseded:
-    print('ATTENTION : versions remplacees presentes dans le dossier, exclues du manifeste :', ', '.join(_superseded),
-          '\n   -> les deplacer dans un sous-dossier archive/ avant le depot.')
+    print('WARNING: superseded versions present in the folder, excluded from the manifest:', ', '.join(_superseded),
+          '\n   -> move them to an archive/ subfolder before the deposit.')
 src = sorted(set(EXPECTED + ['metadata.csv', 'features_regional.csv', 'run_info.txt']
                  + [f for f in _all if f not in _superseded]))
 manifest = {
-    'dataset': 'Harvard-GDP', 'license_note': 'CC BY-NC-ND 4.0, recherche non commerciale uniquement',
+    'dataset': 'Harvard-GDP', 'license_note': 'CC BY-NC-ND 4.0, non-commercial research only',
     'n_patients': int(len(meta)), 'target': 'prog5 (progression.td_pointwise_no_p_cut)',
     'n_positive': int(y.sum()), 'official_train_size': len(train_ids), 'official_test_size': len(test_ids),
     'cv_folds': 5, 'random_seed': 42, 'feature_count': nfeat,
     'bootstrap_ci': int(grab(r'bootstrap IC = (\d+)') or grab(r'bootstrap = (\d+)') or 2000),
     'bootstrap_pvalues': int(grab(r'p-values = (\d+)') or 2000),
-    'analysis_version': ('3.4 (3.3 + encodeurs train-only + metriques secondaires)'
+    'analysis_version': ('3.4 (3.3 + train-only encoders + secondary metrics)'
                          if have('results_deep_trainonly.csv') and have('results_threshold_metrics.csv')
-                         else ('3.3' if 'p_boot_B2000' in pdiff.columns else '3.2 (p-values sur 2000 tirages)')),
+                         else ('3.3' if 'p_boot_B2000' in pdiff.columns else '3.2 (p-values on 2000 draws)')),
     'run_info_date': grab(r'date : (.+)'), 'python': grab(r'python : (\S+)'),
     'libraries': grab(r'(numpy [^\n]+)'), 'tables_generated': [t[0] for t in TABLES],
     'tables_generated_at': time.strftime('%Y-%m-%d %H:%M:%S'),
@@ -530,5 +535,5 @@ manifest = {
                      for f in src if have(f)},
 }
 json.dump(manifest, open('analysis_manifest.json', 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
-print('analysis_manifest.json ecrit (version', manifest['analysis_version'] + ')')
-print('\nFichiers : Tables_revision.docx, Tables_revision.md, tables/*.csv, analysis_manifest.json')
+print('analysis_manifest.json written (version', manifest['analysis_version'] + ')')
+print('\nFiles: Tables_revision.docx, Tables_revision.md, tables/*.csv, analysis_manifest.json')

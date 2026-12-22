@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the article below."
+title: "Code for: Two Clinical Variables Match Regional Retinal Nerve Fibre Layer Descriptors for Predicting Glaucoma Progression"
+type: software
+authors:
+  - family-names: Esserkassi
+    given-names: Basma
+    orcid: "https://orcid.org/0009-0003-6844-2905"
+    affiliation: "E2SN Laboratory, ENSAM, Mohammed V University in Rabat, Morocco"
+  - family-names: Eddarouich
+    given-names: Souad
+  - family-names: Bourouhou
+    given-names: Abdennaser
+    affiliation: "E2SN Laboratory, ENSAM, Mohammed V University in Rabat, Morocco"
+license: MIT
+preferred-citation:
+  type: article
+  title: "Two Clinical Variables Match Regional Retinal Nerve Fibre Layer Descriptors for Predicting Glaucoma Progression: Implications for Baseline Reporting and Subgroup Evaluation"
+  authors:
+    - family-names: Esserkassi
+      given-names: Basma
+    - family-names: Eddarouich
+      given-names: Souad
+    - family-names: Bourouhou
+      given-names: Abdennaser
+  journal: "Journal of Imaging Informatics in Medicine"
+  year: 2026
+  doi: "10.1007/s10278-026-02685-6"

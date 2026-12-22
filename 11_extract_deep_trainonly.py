@@ -1,34 +1,34 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-11_extract_deep_trainonly.py : features des encodeurs gelés SANS utiliser la distribution du test
+11_extract_deep_trainonly.py: frozen-encoder features WITHOUT using the test distribution
 =================================================================================================
-Contexte (réponse à la revue). Dans 01_extract_features.py, la normalisation « globale » des
-cartes avant les encodeurs utilise deux constantes (moyenne et écart-type des pixels) calculées
-sur TOUTES les cartes, y compris celles des patients de test. Aucun label n'est utilisé, mais
-c'est une utilisation de la distribution du test.
+Context (response to the review). In 01_extract_features.py, the "global" normalisation of the
+maps before the encoders uses two constants (mean and standard deviation of the pixels) computed
+on ALL maps, including those of the test patients. No label is used, but it is a use of the test
+distribution.
 
-Ce script recalcule ces deux constantes uniquement sur les patients d'ENTRAÎNEMENT :
+This script recomputes these two constants on the TRAINING patients only:
 
-  - jeu 'train'  : constantes calculées sur les patients du train officiel (numéro de fichier
-                   <= 300, soit 296 patients). Sert au protocole train -> test.
-  - jeux 'fold0'...'fold4' : pour chaque pli de la CV (StratifiedKFold 5 plis, shuffle, graine 42,
-                   exactement comme 03_revision.py), constantes calculées sur les 4 plis
-                   d'entraînement uniquement. Sert à la CV.
+  - set 'train'  : constants computed on the patients of the official train set (file number
+                   <= 300, i.e. 296 patients). Used for the train -> test protocol.
+  - sets 'fold0'...'fold4': for each CV fold (5-fold StratifiedKFold, shuffle, seed 42,
+                   exactly as in 03_revision.py), constants computed on the 4 training
+                   folds only. Used for the CV.
 
-Pour chaque jeu de constantes, les 493 cartes sont passées dans les deux encodeurs gelés
-(ResNet-50 et DINOv2 ViT-S/14, mêmes réglages que 01_extract_features.py), puis sauvegardées.
-La normalisation 'percarte' n'utilise que la carte elle-même : elle n'a pas besoin d'être refaite.
+For each set of constants, the 493 maps are passed through the two frozen encoders
+(ResNet-50 and DINOv2 ViT-S/14, same settings as 01_extract_features.py), then saved.
+The 'percarte' (per-map) normalisation only uses the map itself: it does not need to be redone.
 
-Un contrôle d'intégrité vérifie que ce code reproduit les features 'global' existantes
-(features_deep_<enc>_global.npy) sur 32 cartes quand on lui donne les constantes d'origine.
+An integrity check verifies that this code reproduces the existing 'global' features
+(features_deep_<enc>_global.npy) on 32 maps when given the original constants.
 
-Pré-requis : metadata.csv et features_deep_*_global.npy dans le dossier courant ; torch + timm.
-Usage      : python 11_extract_deep_trainonly.py "path/to/RNFLT" > extract_trainonly_output.txt 2>&1
-Sorties    : dossier deep_trainonly/ (<enc>_<jeu>.npy), deep_trainonly_constants.csv,
-             deep_trainonly_folds.csv
-Durée      : 12 extractions de 493 cartes (6 jeux x 2 encodeurs) ; quelques minutes à
-             quelques dizaines de minutes selon le processeur.
+Prerequisites: metadata.csv and features_deep_*_global.npy in the current folder; torch + timm.
+Usage   : python 11_extract_deep_trainonly.py "path/to/RNFLT" > extract_trainonly_output.txt 2>&1
+Outputs : folder deep_trainonly/ (<enc>_<set>.npy), deep_trainonly_constants.csv,
+          deep_trainonly_folds.csv
+Runtime : 12 extractions of 493 maps (6 sets x 2 encoders); a few minutes to
+          a few tens of minutes depending on the processor.
 """
 import sys, os, glob
 import numpy as np
@@ -42,7 +42,7 @@ TARGET, SEED, N_SPLITS, SPLIT_AT = 'prog5', 42, 5, 300
 OUT = 'deep_trainonly'
 
 # ----------------------------------------------------------------------
-# 1. Même chargement / exclusion / nettoyage que 01_extract_features.py
+# 1. Same loading / exclusion / cleaning as 01_extract_features.py
 # ----------------------------------------------------------------------
 meta = pd.read_csv('metadata.csv')
 y = meta[TARGET].values.astype(int)
@@ -52,19 +52,19 @@ n = len(meta)
 
 files = sorted(glob.glob(os.path.join(FOLDER, '*.npz')))[:N_LABELLED]
 if not files:
-    sys.exit(f'Aucun .npz dans {FOLDER}')
+    sys.exit(f'No .npz file in {FOLDER}')
 names, maps = [], []
 for i, f in enumerate(files):
     if i % 100 == 0:
-        print(f'  chargement {i}/{len(files)}...')
+        print(f'  loading {i}/{len(files)}...')
     d = np.load(f, allow_pickle=True)
     a = d['rnflt'].astype(np.float32)
     if (a <= 0).mean() * 100 <= MAX_INVALID_PCT:
         names.append(os.path.basename(f)); maps.append(a)
 maps = np.stack(maps)
 assert names == list(meta.file), (
-    'Les cartes retenues ne correspondent pas aux lignes de metadata.csv '
-    f'({len(names)} cartes, {n} lignes)')
+    'The retained maps do not match the rows of metadata.csv '
+    f'({len(names)} maps, {n} rows)')
 clean = maps.copy()
 for i in range(len(clean)):
     m = clean[i]
@@ -72,20 +72,20 @@ for i in range(len(clean)):
     if bad.any():
         m[bad] = np.median(m[~bad]) if (~bad).any() else 0.0
     clean[i] = m
-print(f'\nCartes : {clean.shape}   correspondance avec metadata.csv : OK')
+print(f'\nMaps: {clean.shape}   match with metadata.csv: OK')
 
 # ----------------------------------------------------------------------
-# 2. Jeux de constantes (train officiel + 5 plis d'entraînement de la CV)
+# 2. Sets of constants (official train + 5 CV training folds)
 # ----------------------------------------------------------------------
 skf = StratifiedKFold(n_splits=N_SPLITS, shuffle=True, random_state=SEED)
 folds = list(skf.split(np.zeros((n, 1)), y))
 SETS = {'train': np.where(~is_test)[0]}
 for k, (tr, te) in enumerate(folds):
     SETS[f'fold{k}'] = tr
-ALL = np.arange(n)                      # uniquement pour le contrôle d'intégrité
+ALL = np.arange(n)                      # only for the integrity check
 
 rows = []
-for nm, idx in list(SETS.items()) + [('all (origine, controle)', ALL)]:
+for nm, idx in list(SETS.items()) + [('all (original, check)', ALL)]:
     v = clean[idx]
     rows.append({'set': nm, 'n_patients': len(idx), 'mu_um': float(v.mean()),
                  'sigma_um': float(v.std())})
@@ -95,26 +95,26 @@ fold_id = np.zeros(n, dtype=int)
 for k, (tr, te) in enumerate(folds):
     fold_id[te] = k
 pd.DataFrame({'file': meta.file, 'fold': fold_id}).to_csv('deep_trainonly_folds.csv', index=False)
-print('\nConstantes de normalisation (um) :')
+print('\nNormalisation constants (um):')
 print(cons.round(3).to_string(index=False))
-assert not (set(SETS['train']) & set(np.where(is_test)[0])), 'fuite : un patient de test dans le train'
+assert not (set(SETS['train']) & set(np.where(is_test)[0])), 'leakage: a test patient in the train set'
 for k, (tr, te) in enumerate(folds):
     assert not (set(tr) & set(te))
 
 # ----------------------------------------------------------------------
-# 3. Encodeurs gelés
+# 3. Frozen encoders
 # ----------------------------------------------------------------------
 try:
     import torch
     import torch.nn.functional as Fn
     import timm
 except ImportError:
-    sys.exit('\ntorch / timm absents : pip install torch torchvision timm. '
-             'Les constantes ont ete sauvegardees ; relancer apres installation.')
+    sys.exit('\ntorch / timm not installed: pip install torch torchvision timm. '
+             'The constants have been saved; rerun after installation.')
 
 torch.set_num_threads(os.cpu_count() or 4)
 dev = 'cuda' if torch.cuda.is_available() else 'cpu'
-print(f'\nEncodeurs gelés — device = {dev}')
+print(f'\nFrozen encoders — device = {dev}')
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -141,22 +141,22 @@ ENCODERS = {
 G_MU, G_SD = float(cons.iloc[-1].mu_um), float(cons.iloc[-1].sigma_um)
 for enc, build in ENCODERS.items():
     model = build().eval().to(dev)
-    # contrôle : reproduit-on les features 'global' d'origine ?
+    # check: do we reproduce the original 'global' features?
     ref_path = f'features_deep_{enc}_global.npy'
     if os.path.exists(ref_path):
         ref = np.load(ref_path)
         test = extract(model, clean[:32], G_MU, G_SD)
         err = float(np.max(np.abs(test - ref[:32])))
         scale = float(np.max(np.abs(ref[:32])))
-        status = 'OK' if err <= 1e-3 * max(scale, 1.0) else 'ECART : verifier'
-        print(f'   [{enc}] controle vs {ref_path} (32 cartes) : ecart max {err:.2e} '
-              f'(echelle {scale:.2f})  -> {status}')
+        status = 'OK' if err <= 1e-3 * max(scale, 1.0) else 'MISMATCH: check'
+        print(f'   [{enc}] check vs {ref_path} (32 maps): max difference {err:.2e} '
+              f'(scale {scale:.2f})  -> {status}')
     else:
-        print(f'   [{enc}] {ref_path} introuvable : controle ignore')
+        print(f'   [{enc}] {ref_path} not found: check skipped')
     for nm, idx in SETS.items():
         mu = float(clean[idx].mean()); sd = float(clean[idx].std())
         X = extract(model, clean, mu, sd)
         np.save(os.path.join(OUT, f'{enc}_{nm}.npy'), X)
         print(f'   -> {OUT}/{enc}_{nm}.npy  {X.shape}  (mu={mu:.2f}, sigma={sd:.2f}, '
-              f'n_constantes={len(idx)})')
-print('\nTermine. Lance maintenant : python 12_deep_trainonly_eval.py > deep_trainonly_output.txt 2>&1')
+              f'n_constants={len(idx)})')
+print('\nDone. Now run: python 12_deep_trainonly_eval.py > deep_trainonly_output.txt 2>&1')

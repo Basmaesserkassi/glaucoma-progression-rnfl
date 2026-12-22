@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-10_aggregation_check.py : l'AUC poolee depend-elle de la methode d'agregation ?
+10_aggregation_check.py: does the pooled AUC depend on the aggregation method?
 ===========================================================================
-Compare, pour les quatre modeles a hyperparametres FIXES (LR, GBM, RF, SVM)
-et les representations principales, deux facons d'agreger la CV 5 plis :
+For the four models with FIXED hyperparameters (LR, GBM, RF, SVM) and the
+main representations, compares two ways of aggregating the 5-fold CV:
 
-  (1) AUC POOLEE      : AUC calculee sur les predictions out-of-fold reunies
-                        (methode de l'analyse principale)
-  (2) MOYENNE PAR PLI : moyenne des 5 AUC calculees separement dans chaque pli
+  (1) POOLED AUC    : AUC computed on the combined out-of-fold predictions
+                      (method of the main analysis)
+  (2) MEAN OVER FOLDS: mean of the 5 AUCs computed separately in each fold
 
-et ceci (a) pour la graine 42 de l'analyse principale, (b) pour 20 graines
-supplementaires (memes graines que 09_robustness.py : 1000-1019).
+and does so (a) for seed 42 of the main analysis, (b) for 20 additional seeds
+(same seeds as 09_robustness.py: 1000-1019).
 
-Pour la graine 42, un bootstrap des patients A L'INTERIEUR de chaque pli
-(2000 tirages, graine 42) donne un IC de la difference de moyennes par pli.
+For seed 42, a bootstrap of the patients WITHIN each fold (2000 draws,
+seed 42) gives a CI for the difference of fold means.
 
-Entrees : metadata.csv, features_regional.csv
-Sorties : results_aggregation.csv          (graine x modele x representation)
-          results_aggregation_summary.csv  (pooled vs moyenne par pli, differences)
-          results_aggregation_boot.csv     (IC bootstrap, graine 42)
-Usage   : python 10_aggregation_check.py > aggregation_output.txt 2>&1
-Duree   : environ 10 minutes
+Inputs : metadata.csv, features_regional.csv
+Outputs: results_aggregation.csv          (seed x model x representation)
+         results_aggregation_summary.csv  (pooled vs fold mean, differences)
+         results_aggregation_boot.csv     (bootstrap CI, seed 42)
+Usage  : python 10_aggregation_check.py > aggregation_output.txt 2>&1
+Runtime: about 10 minutes
 """
 import warnings
 import numpy as np
@@ -102,7 +102,7 @@ DIFFS = [('rnflt+clinical', 'md+age+tds', 'primary'),
 
 rows = []
 store42 = {}
-print('Calcul (graine 42 + 20 repetitions)...')
+print('Computing (seed 42 + 20 repetitions)...')
 for mname, make in MODELS.items():
     for seed in [SEED] + REPEAT_SEEDS:
         for rname, X in SETS.items():
@@ -112,12 +112,12 @@ for mname, make in MODELS.items():
                          'AUC_fold_mean': fold_mean_auc(oof, fold)})
             if seed == SEED:
                 store42[(mname, rname)] = (oof, fold)
-    print('   ', mname, 'termine', flush=True)
+    print('   ', mname, 'done', flush=True)
 df = pd.DataFrame(rows)
 df.to_csv('results_aggregation.csv', index=False)
 
 # ----------------------------------------------------------------------
-# Synthese : AUC et differences, graine 42 et moyenne des 20 repetitions
+# Summary: AUCs and differences, seed 42 and mean of the 20 repetitions
 # ----------------------------------------------------------------------
 summ = []
 for mname in MODELS:
@@ -138,12 +138,12 @@ for mname in MODELS:
                      'foldmean_mean20': dm.drop(SEED).mean()})
 summ = pd.DataFrame(summ)
 summ.to_csv('results_aggregation_summary.csv', index=False)
-print('\nSynthese (AUC poolee vs moyenne par pli) :')
+print('\nSummary (pooled AUC vs mean over folds):')
 print(summ.round(4).to_string(index=False))
 
 # ----------------------------------------------------------------------
-# Bootstrap des patients dans chaque pli (graine 42) : IC de la difference
-# de moyennes par pli
+# Bootstrap of the patients within each fold (seed 42): CI of the difference
+# of fold means
 # ----------------------------------------------------------------------
 rng = np.random.default_rng(SEED)
 boot_rows = []
@@ -171,6 +171,6 @@ for mname in MODELS:
                           'n_boot_valid': len(diffs)})
 boot = pd.DataFrame(boot_rows)
 boot.to_csv('results_aggregation_boot.csv', index=False)
-print('\nIC bootstrap (patients reechantillonnes dans chaque pli) de la difference de moyennes par pli :')
+print('\nBootstrap CI (patients resampled within each fold) of the difference of fold means:')
 print(boot.round(4).to_string(index=False))
-print('\nTermine : results_aggregation.csv, results_aggregation_summary.csv, results_aggregation_boot.csv')
+print('\nDone: results_aggregation.csv, results_aggregation_summary.csv, results_aggregation_boot.csv')
